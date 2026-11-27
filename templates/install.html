@@ -1,0 +1,27 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block title %}Adicionar à tela inicial · Escala{% endblock %}
+{% block content %}
+<section class="login-card install-guide">
+  <img width="64" height="64" alt="" src="{% static 'schedule/icons/escala-180.png' %}">
+  <h1>Escala na tela inicial</h1>
+  <div id="install-steps">
+    <p>Abra sua escala pelo ícone no celular.</p>
+    <button class="button primary" type="button" id="install-button" hidden>Instalar Escala</button>
+    <h2>iPhone</h2>
+    <ol>
+      <li>Abra esta página no <strong>Safari</strong> e toque em <strong>Compartilhar</strong>.</li>
+      <li>Escolha <strong>Adicionar à Tela de Início</strong>. Se aparecer a opção <strong>Abrir como App da Web</strong>, deixe-a ativada.</li>
+      <li>Toque em <strong>Adicionar</strong>.</li>
+    </ol>
+    <h2>Android</h2>
+    <ol>
+      <li>Abra esta página no <strong>Chrome</strong> e toque no menu <strong>⋮</strong>.</li>
+      <li>Escolha <strong>Adicionar à tela inicial</strong> ou <strong>Instalar aplicativo</strong> e confirme.</li>
+    </ol>
+  </div>
+  <p id="install-complete" role="status" hidden>O Escala já está instalado neste dispositivo.</p>
+  <a class="button secondary" href="{% url 'dashboard' %}">Abrir minha escala</a>
+</section>
+<script defer src="{% static 'schedule/install.js' %}"></script>
+{% endblock %}

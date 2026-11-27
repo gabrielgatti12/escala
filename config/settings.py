@@ -29,6 +29,7 @@ CSRF_COOKIE_SECURE = not DEBUG
 
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 if not DEBUG:
+    WHITENOISE_MIMETYPES = {'.webmanifest': 'application/manifest+json'}
     MIDDLEWARE.insert(1, 'whitenoise.middleware.WhiteNoiseMiddleware')
     STORAGES = {
         'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},

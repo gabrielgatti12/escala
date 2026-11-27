@@ -4,6 +4,7 @@ from django.urls import path, include
 from schedule import views, calendar_feeds, notifications, source_actions, exchange_choices
 from django.views.generic import TemplateView
 urlpatterns = [
+    path('instalar/', TemplateView.as_view(template_name='install.html'), name='install_app'),
     path('primeiro-acesso/',onboarding.request_access,name='request_access'),
     path('primeiro-acesso/solicitado/',TemplateView.as_view(template_name='registration/access_request_received.html'),name='access_request_received'),
     path('gestao/',operations.overview,name='operations'),

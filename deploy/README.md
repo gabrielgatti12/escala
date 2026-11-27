@@ -1,5 +1,10 @@
 # Implantação na instância Oracle
 
+## Teste R1: painel, primeiro acesso e todas as datas
+
+Siga o [roteiro de atualização e teste com R1s](../docs/teste-producao-r1.md). Esta atualização exige a migração **0023** antes de reiniciar web e sync. A conexão Google e os arquivos privados existentes continuam sendo usados; não é necessário criar outro cliente OAuth.
+
+
 ## Ajuste de layout e diagnóstico de reversão
 
 Esta atualização corrige a leitura Google acima de 20 MB causada pela formatação de toda a aba: confere a reversão somente pelos valores e consulta estilos apenas nas células de nomes envolvidas. Após atualizar e reconstruir os serviços usando os comandos abaixo, abra **Planilhas e fontes → Conferir trocas agora**. O botão funciona durante importações e mostra os motivos das dez conferências mais recentes. Para uma falha de renovação/HTTP 401, reconecte sua conta em **Testar gravação no Google** e confira novamente. Para HTTP 403, confira acesso ao arquivo e Google Sheets API. Nenhuma titularidade é restaurada quando o Google não pôde ser lido.

@@ -1,5 +1,10 @@
 # Escala da residência
 
+## Teste de produção com R1s
+
+A versão atual oferece [painel de acompanhamento, cadastro com aprovação e gravação ampliada](docs/teste-producao-r1.md). Estágios e todos os tipos de plantão podem ser conferidos em qualquer data futura, sem a restrição 23–29/11/2026. Há prévia e confirmação administrativas por envio; as atividades de uma troca devem pertencer ao mesmo arquivo Google, inclusive entre abas mensais diferentes. O roteiro de implantação exige a migração **0023**.
+
+
 Aplicação Django em português, com SQLite para desenvolvimento. Cada residente entra com uma conta individual, consulta a própria escala e as escalas dos colegas, sinaliza interesse em trocar e acompanha solicitações. O envio confirma a intenção do solicitante; somente o destinatário pode aceitar. A confirmação revalida titularidade, datas futuras e conflitos, atualiza ambos os plantões atomicamente e cancela pedidos concorrentes sobre os mesmos plantões.
 
 ## Desenvolvimento

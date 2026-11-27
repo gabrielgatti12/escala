@@ -63,3 +63,39 @@ class ForumCommentAdmin(admin.ModelAdmin):
     readonly_fields=['author','topic','text','created_at']
     def has_add_permission(self,request): return False
     def has_change_permission(self,request,obj=None): return False
+
+from .models import BundleExchange,SheetsWritePreview,SheetsSourceCheck,AccessRequest,SupportEvent,SyncHeartbeat
+
+class SupportReadOnlyAdmin(admin.ModelAdmin):
+    def has_add_permission(self,request):return False
+    def has_change_permission(self,request,obj=None):return False
+    def has_delete_permission(self,request,obj=None):return False
+    def has_view_permission(self,request,obj=None):return request.user.is_superuser
+
+@admin.register(BundleExchange)
+class BundleHistoryAdmin(SupportReadOnlyAdmin):
+    list_display=['id','proposer','recipient','status','created_at','resolved_at']
+    list_filter=['status']
+
+@admin.register(SheetsWritePreview)
+class WriteHistoryAdmin(SupportReadOnlyAdmin):
+    list_display=['id','source','state','created_at','completed_at']
+    list_filter=['state','source']
+
+@admin.register(SheetsSourceCheck)
+class SourceCheckAdmin(SupportReadOnlyAdmin):
+    list_display=['preview','status','verified_at','message']
+    list_filter=['status']
+
+@admin.register(AccessRequest)
+class AccessRequestAdmin(SupportReadOnlyAdmin):
+    list_display=['email','account','status','created_at','resolved_at']
+    fields=['email','account','status','created_at','resolved_at','reviewed_by']
+    list_filter=['status']
+
+@admin.register(SupportEvent)
+class SupportEventAdmin(SupportReadOnlyAdmin):
+    list_display=['actor','action','object_type','object_id','created_at']
+    list_filter=['action']
+
+admin.site.register(SyncHeartbeat,SupportReadOnlyAdmin)

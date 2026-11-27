@@ -11,28 +11,33 @@ from django.views.decorators.http import require_POST
 
 from .google_editor import EditorError, ready
 from .models import BundleExchange, Exchange, SheetsEditorConnection, SheetsWritePilot, SheetsWritePreview
-from .sheets_write import WEEK, LAST, pilot_sources, preview_exchange, preview_bundle_exchange, apply_preview
+from .sheets_write import pilot_sources, preview_exchange, preview_bundle_exchange, apply_preview
 
 
 @login_required
 def pilot(request):
     if not request.user.is_superuser:return HttpResponseForbidden()
-    start=timezone.make_aware(datetime(2026,11,23));end=start+timedelta(days=7)
+    start=timezone.now()
     selected=SheetsWritePilot.objects.select_related('source').filter(key='pilot').first()
     exchanges=Exchange.objects.none()
     bundles=BundleExchange.objects.none()
-    if selected:
-        exchanges=Exchange.objects.filter(status='accepted',offered__source=selected.source.spreadsheet_id,
-            requested__source=selected.source.spreadsheet_id,offered__starts_at__gte=start,
-            offered__starts_at__lt=end,requested__starts_at__gte=start,requested__starts_at__lt=end).select_related('offered','requested','proposer','recipient').order_by('-pk')[:50]
-        bundles=BundleExchange.objects.filter(status='accepted',items__shift__source=selected.source.spreadsheet_id,
-            items__shift__starts_at__gte=start,items__shift__starts_at__lt=end).select_related('proposer','recipient').prefetch_related('items__shift').distinct().order_by('-pk')[:50]
+    sources=pilot_sources()
+    source_id=request.GET.get('source','')
+    source_filter=sources.filter(pk=source_id).first() if source_id.isdigit() else None
+    if source_filter is None and selected:source_filter=sources.filter(pk=selected.source_id).first()
+    if source_filter is None:source_filter=sources.first()
+    if source_filter:
+        exchanges=Exchange.objects.filter(status='accepted',offered__source=source_filter.spreadsheet_id,
+            requested__source=source_filter.spreadsheet_id,offered__starts_at__gte=start,
+            requested__starts_at__gte=start).select_related('offered','requested','proposer','recipient').order_by('-pk')[:50]
+        bundles=BundleExchange.objects.filter(status='accepted',items__shift__source=source_filter.spreadsheet_id,
+            items__shift__starts_at__gte=start).select_related('proposer','recipient').prefetch_related('items__shift').distinct().order_by('-pk')[:50]
     previews=SheetsWritePreview.objects.filter(account=request.user).select_related('exchange','bundle','source').order_by('-pk')[:30]
     response=render(request,'sheets_write_pilot.html',{'tab':'sources','pilot':selected,
-        'sources':pilot_sources(),'exchanges':exchanges,'bundles':bundles,'previews':previews,
+        'sources':sources,'exchanges':exchanges,'bundles':bundles,'previews':previews,
         'connection':SheetsEditorConnection.objects.filter(key='pilot').first(),
         'setup_error':ready(request),'callback_uri':request.build_absolute_uri(reverse('google_editor_callback')),
-        'week':WEEK,'last':LAST})
+        'selected_source':source_filter})
     response['Cache-Control']='private, no-store'
     return response
 
@@ -43,15 +48,15 @@ def configure(request):
     if not request.user.is_superuser:return HttpResponseForbidden()
     if request.POST.get('action')=='disable':
         SheetsWritePilot.objects.filter(key='pilot').update(enabled=False)
-        messages.success(request,'Teste de escrita desativado.')
+        messages.success(request,'Gravação no Google desativada.')
     else:
         source_id=request.POST.get('source','')
         if not source_id.isdigit() or len(source_id)>18:
-            messages.error(request,'Selecione uma fonte importada para a semana do teste.')
+            messages.error(request,'Selecione uma fonte importada com atividades futuras.')
             return redirect('sheets_write_pilot')
         source=get_object_or_404(pilot_sources(),pk=source_id)
         SheetsWritePilot.objects.update_or_create(key='pilot',defaults={'source':source,'enabled':True,'configured_by':request.user})
-        messages.success(request,'Teste limitado à fonte selecionada, na semana de 23–29/11/2026. A escrita exige conferência de cada troca.')
+        messages.success(request,'Gravação habilitada para as fontes importadas de estágios e plantões, sem limite de semana. Cada troca exige prévia e confirmação.')
     return redirect('sheets_write_pilot')
 
 
@@ -59,10 +64,12 @@ def configure(request):
 @require_POST
 def preview(request,pk):
     if not request.user.is_superuser:return HttpResponseForbidden()
-    get_object_or_404(Exchange,pk=pk)
+    decision=get_object_or_404(Exchange,pk=pk)
     try:
         result=preview_exchange(request.user,pk)
     except EditorError as error:
+        from .operations import record
+        record(request,'Prévia Google bloqueada',decision,str(error))
         messages.error(request,str(error));return redirect('sheets_write_pilot')
     return redirect('sheets_write_review',pk=result.pk)
 
@@ -71,10 +78,12 @@ def preview(request,pk):
 @require_POST
 def preview_bundle(request,pk):
     if not request.user.is_superuser:return HttpResponseForbidden()
-    get_object_or_404(BundleExchange,pk=pk)
+    decision=get_object_or_404(BundleExchange,pk=pk)
     try:
         result=preview_bundle_exchange(request.user,pk)
     except EditorError as error:
+        from .operations import record
+        record(request,'Prévia Google bloqueada',decision,str(error))
         messages.error(request,str(error));return redirect('sheets_write_pilot')
     return redirect('sheets_write_review',pk=result.pk)
 

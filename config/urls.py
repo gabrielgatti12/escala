@@ -1,9 +1,14 @@
-from schedule import google_editor, sheets_write_views, bundle_views
+from schedule import google_editor, sheets_write_views, bundle_views, onboarding, operations
 from django.contrib import admin
 from django.urls import path, include
 from schedule import views, calendar_feeds, notifications, source_actions, exchange_choices
 from django.views.generic import TemplateView
 urlpatterns = [
+    path('primeiro-acesso/',onboarding.request_access,name='request_access'),
+    path('primeiro-acesso/solicitado/',TemplateView.as_view(template_name='registration/access_request_received.html'),name='access_request_received'),
+    path('gestao/',operations.overview,name='operations'),
+    path('gestao/acessos/<int:pk>/<str:action>/',operations.review_access,name='review_access'),
+    path('gestao/acoes/<str:kind>/<int:pk>/',operations.support_action,name='support_action'),
     path('trocas/combinadas/',bundle_views.compose,name='bundle_compose'),
     path('trocas/combinadas/preparar/',bundle_views.prepare,name='bundle_prepare'),
     path('trocas/combinadas/enviar/',bundle_views.confirm,name='bundle_confirm'),

@@ -56,7 +56,7 @@ def _validate_local(preview, decision, entries, *, reverted=False):
             or not isinstance(plan, dict) or plan.get('exchange') != decision.pk
             or plan.get('decision_type', 'single') != ('bundle' if _is_bundle(decision) else 'single')
             or plan.get('spreadsheet_id') != preview.source.spreadsheet_id
-            or preview.source.format != 'weekly' or not preview.source.enabled):
+            or preview.source.format not in ['weekly','plantoes','cinderelas'] or not preview.source.enabled):
         raise EditorError('A troca ou sua fonte mudou desde o envio confirmado. Confira a divergência.')
     rows = plan.get('app_state')
     if not isinstance(rows, list) or len(rows) != len(entries):
@@ -66,8 +66,10 @@ def _validate_local(preview, decision, entries, *, reverted=False):
         raise EditorError('O envio contém atividades inválidas ou repetidas.')
     for shift, old_owner, new_owner, side in entries:
         record = records.get(shift.pk)
-        if (not _same_metadata(shift, record) or not shift.active or shift.category != 'regular'
-                or shift.source_tab != TAB or shift.source != preview.source.spreadsheet_id
+        if (not _same_metadata(shift, record) or not shift.active
+                or (preview.source.format=='weekly' and (shift.category!='regular' or shift.source_tab!=TAB))
+                or (preview.source.format!='weekly' and shift.category not in ['cinderela','night','weekend'])
+                or shift.source != preview.source.spreadsheet_id
                 or shift.resident_id != (old_owner.pk if reverted else new_owner.pk) or record.get('owner') != new_owner.pk
                 or ('original_owner' in record and record['original_owner'] != old_owner.pk)
                 or ('side' in record and record['side'] != side)):
@@ -88,22 +90,20 @@ def _validate_local(preview, decision, entries, *, reverted=False):
         raise EditorError('Há um envio desta troca em andamento. Aguarde para conferir a origem.')
 
 
-def _source_state(preview, decision, entries, sheet, cells, *, reverted=False):
+def _source_state(preview, decision, entries, sheet, cells, *, reverted=False, books=None):
     _validate_local(preview, decision, entries, reverted=reverted)
-    if preview.plan.get('sheet_id') != sheet.get('properties', {}).get('sheetId'):
-        raise EditorError('A aba de origem foi substituída. Confira a divergência antes de restaurar nomes.')
-    slots = [_slot(sheet, cells, shift, old_owner, new_owner) for shift, old_owner, new_owner, _ in entries]
-    for slot, (_, old_owner, new_owner, _) in zip(slots, entries):
-        if any(_matches(cell['name'], old_owner) and _matches(cell['name'], new_owner) for cell in slot['cells']):
+    books=books or {TAB:(sheet,cells)}
+    slots=[_slot(*books[shift.source_tab],shift,old_owner,new_owner) for shift,old_owner,new_owner,_ in entries]
+    for slot,(_,old_owner,new_owner,_) in zip(slots,entries):
+        if any(_matches(cell['name'],old_owner) and _matches(cell['name'],new_owner) for cell in slot['cells']):
             raise EditorError('Um nome na planilha identifica os dois residentes. Confira os cadastros antes de conciliar.')
     try:
-        expected = [(cell['row'], cell['column']) for cell in preview.plan['cells']]
-        actual = [(cell['row'], cell['column']) for slot in slots for cell in slot['cells']]
-        valid = bool(expected) and len(expected) == len(set(expected)) and sorted(expected) == sorted(actual)
-    except (KeyError, TypeError):
-        valid = False
-    if not valid:
-        raise EditorError('As células ou a quantidade de nomes mudaram desde o envio. Confira a origem.')
+        expected=[(cell.get('sheet_id',preview.plan['sheet_id']),cell['row'],cell['column']) for cell in preview.plan['cells']]
+        actual=[(books[entry[0].source_tab][0]['properties']['sheetId'],cell['row'],cell['column'])
+                for slot,entry in zip(slots,entries) for cell in slot['cells']]
+        valid=bool(expected) and len(expected)==len(set(expected)) and sorted(expected)==sorted(actual)
+    except (KeyError,TypeError):valid=False
+    if not valid:raise EditorError('As abas, células ou a quantidade de nomes mudaram desde o envio. Confira a origem.')
     states = {slot['state'] for slot in slots}
     if len(states) != 1:
         raise EditorError('A planilha desfez apenas parte da troca. As titularidades foram preservadas para conciliação.')
@@ -205,6 +205,10 @@ def _restore(preview, account, digest):
         snapshot = dict(shift.source_snapshot) if isinstance(shift.source_snapshot, dict) else {}
         snapshot.update(google_revert_export_pending=True, google_revert_previous_owner=new_owner.pk)
         shift.resident_id = old_owner.pk
+        if shift.category!='regular':
+            from .cinderelas_import import current_values
+            snapshot.update(current_values(shift))
+            shift.source_snapshot=snapshot
         shift.wants_exchange = False
         shift.requires_reconciliation = False
         shift.source_snapshot = snapshot
@@ -292,7 +296,9 @@ def reconcile_confirmed_writes(account):
             for previews in grouped.values():
                 source = previews[0].source
                 try:
-                    sheet, cells = _read_book(session, source)
+                    tabs={record.get('tab',TAB) for item in previews for record in item.plan.get('app_state',[]) if isinstance(record,dict)}
+                    books={tab:_read_book(session,source,tab) for tab in sorted(tabs)}
+                    sheet,cells=next(iter(books.values()))
                 except Exception as error:
                     # OAuth/transport errors can include secrets: never echo their text.
                     for preview in previews:
@@ -304,7 +310,7 @@ def reconcile_confirmed_writes(account):
                         decision = _decision(preview)
                         entries = _entries(decision)
                         already_reverted = preview.state == 'reverted'
-                        state, digest = _source_state(preview, decision, entries, sheet, cells, reverted=already_reverted)
+                        state, digest = _source_state(preview, decision, entries, sheet, cells, reverted=already_reverted, books=books)
                         if already_reverted:
                             result.conflicts += int(_check_reverted_baseline(preview, account, conflict=state != 'old', digest=digest))
                         elif state == 'old':

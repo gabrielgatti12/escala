@@ -60,8 +60,8 @@ class PersonalScheduleChangeTests(TestCase):
         self.assertEqual(change['after']['sector'], 'INSTITUTO · Centro cirúrgico')
         self.assertIn('08:00', change['before']['starts_at'])
         self.assertIn('09:00', change['after']['starts_at'])
-        self.assertIn('Antes:', notification.message)
-        self.assertIn('Agora:', notification.message)
+        self.assertIn('Trocado:', notification.message)
+        self.assertIn(' por ', notification.message)
         self.assertIn('scope=mine', notification.link)
         week = self.day.date() - timedelta(days=self.day.weekday())
         self.assertIn(f'week={week.isoformat()}', notification.link)
@@ -224,3 +224,17 @@ class PersonalScheduleChangeTests(TestCase):
         self.assertEqual(notification.payload['counts']['total'], 30)
         self.assertEqual(len(notification.payload['changes']), 20)
         self.assertTrue(notification.payload['truncated'])
+
+    def test_replacement_in_another_source_row_is_described_as_a_trade(self):
+        book=self.workbook([('Ana Teste','8-12','Ambulatório')])
+        sync_workbook(book,self.source)
+        book.active['F4']=None
+        book.active.append(['INSTITUTO','Patologia'])
+        book.active.append([None,'R1','13-18',None,None,'Ana Teste'])
+        sync_workbook(book,self.source)
+        notice=Notification.objects.get()
+        self.assertIn('Trocado:',notice.message)
+        self.assertIn('Ambulatório',notice.message);self.assertIn('Patologia',notice.message)
+        self.assertNotIn('Removida:',notice.message);self.assertNotIn('Adicionada:',notice.message)
+        notice.message='Mensagem antiga com removida/adicionada'
+        self.assertIn('Trocado:',notice.display_message)

@@ -72,6 +72,11 @@ def sync_monthly_roster(book,source_id,*,full):
     accepted_ids = accepted_bundle_shift_ids(source_id)
     for offered_id, requested_id in Exchange.objects.filter(status='accepted').filter(Q(offered__source=source_id) | Q(requested__source=source_id)).values_list('offered_id', 'requested_id'):
         accepted_ids.update([offered_id, requested_id])
+    from .sheets_reconciliation import reverted_identity_slots,source_conflict_shift_ids
+    restored={shift.pk:shift for shift in reverted_identity_slots(source_id)}
+    authenticated_conflicts=source_conflict_shift_ids(source_id)
+    pending_restored={pk for pk,shift in restored.items() if shift.source_snapshot.get('google_revert_export_pending')}
+    accepted_ids.update(pending_restored)
     seen = []
     affected = set()
     protected = 0
@@ -99,13 +104,26 @@ def sync_monthly_roster(book,source_id,*,full):
                 shift = legacy[0]
                 shift.external_id = external_id
                 shift.save(update_fields=['external_id'])
+        if shift and shift.pk in pending_restored:
+            snapshot=shift.source_snapshot
+            same_metadata=all(desired[field]==current_values(shift)[field] for field in desired if field!='resident_id')
+            if desired['resident_id']==shift.resident_id and same_metadata and not snapshot.get('google_revert_check_conflict'):
+                pending_restored.discard(shift.pk);accepted_ids.discard(shift.pk)
+                shift.requires_reconciliation=False
+            else:
+                conflict=(not same_metadata or snapshot.get('google_revert_check_conflict') or desired['resident_id'] not in [shift.resident_id,snapshot.get('google_revert_previous_owner')])
+                shift.requires_reconciliation=bool(conflict)
+                shift.save(update_fields=['requires_reconciliation'])
+                if conflict:affected.add(shift.pk)
+                protected+=1
+                continue
         if shift and shift.pk in accepted_ids:
             # An unchanged old source is expected until writeback is available.
             # A third-party edit disagreeing with both the source baseline and
             # the accepted decision requires review, never a silent overwrite.
             acknowledged = desired == current_values(shift)
             conflicting = not acknowledged and desired != shift.source_snapshot
-            shift.requires_reconciliation = conflicting
+            shift.requires_reconciliation = conflicting or shift.pk in authenticated_conflicts
             shift.source_cell = slot['cell']
             shift.source_tab = slot['tab']
             if acknowledged:

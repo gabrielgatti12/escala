@@ -294,7 +294,7 @@ class WeeklyWritePilotTests(TestCase):
         result=self.preview();SheetsEditorConnection.objects.filter(pk=self.connection.pk).update(connected_at=timezone.now()+timedelta(seconds=1))
         self.assertEqual(apply_preview(self.admin,result.pk).state,'conflict')
 
-    def test_scope_blocks_other_week_monthly_different_source_pending_or_reused_exchange(self):
+    def test_incompatible_or_stale_metadata_pending_and_reused_exchange_are_blocked(self):
         for changes in [{'source':'another-source'}, {'category':'night'}, {'requires_reconciliation':True},
                         {'starts_at':timezone.make_aware(datetime(2026,11,30,8)),'ends_at':timezone.make_aware(datetime(2026,11,30,12))}, {'source_tab':'R1'}]:
             with self.subTest(changes=changes):
@@ -309,6 +309,24 @@ class WeeklyWritePilotTests(TestCase):
         Exchange.objects.create(offered=self.offered,requested=self.requested,proposer=self.a,recipient=self.b,status='accepted')
         with self.assertRaisesMessage(EditorError,'mais de uma troca'):self.preview()
         self.assertFalse(any(c[0]=='POST' for c in self.google.calls))
+
+    def test_other_future_week_and_registered_file_can_be_written_without_reconfiguring_pilot(self):
+        book=Workbook();book.active.title='Espelho Semanal'
+        for row in self.book.active.iter_rows(values_only=True):book.active.append(list(row))
+        book.active['B1']=datetime(2035,1,1);book.active['I1']=datetime(2035,1,2)
+        source=SheetSource.objects.create(spreadsheet_id='another-future-file-123456789',format='weekly')
+        sync_workbook(book,source.spreadsheet_id)
+        offered=Shift.objects.get(source=source.spreadsheet_id,resident=self.a)
+        requested=Shift.objects.get(source=source.spreadsheet_id,resident=self.b)
+        decision=propose_exchange(self.a,offered.pk,requested.pk)
+        respond_exchange(self.b,decision.pk,'accept')
+        google=GoogleFixture(book)
+        with patch('schedule.sheets_write.authorized_session',return_value=google):
+            preview=preview_exchange(self.admin,decision.pk)
+            self.assertEqual(preview.source_id,source.pk)
+            self.assertEqual(apply_preview(self.admin,preview.pk).state,'done')
+        self.pilot.refresh_from_db();self.assertNotEqual(self.pilot.source_id,source.pk)
+        self.assertEqual(len([call for call in google.calls if call[0]=='POST']),1)
 
     def test_resident_third_party_csrf_and_confirmation_are_enforced(self):
         result=self.preview()

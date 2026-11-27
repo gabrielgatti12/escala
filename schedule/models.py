@@ -209,6 +209,17 @@ class Notification(models.Model):
     read_at = models.DateTimeField(null=True, blank=True)
 
     @property
+    def display_message(self):
+        changes=self.payload.get('changes') if isinstance(self.payload,dict) else None
+        if self.kind=='schedule' and isinstance(changes,list) and changes and all(
+            isinstance(item,dict) and item.get('action') in ['added','removed','updated'] and all(
+                isinstance(item.get(side),dict) and all(field in item[side] for field in ['date','sector','status'])
+                for side in (['before','after'] if item['action']=='updated' else ['after'] if item['action']=='added' else ['before'])) for item in changes):
+            from .changes import _message
+            return _message(changes)
+        return self.message
+
+    @property
     def display_at(self):
         from django.utils.dateparse import parse_datetime
         value = self.payload.get('last_reminded_at') if isinstance(self.payload, dict) else None
@@ -338,3 +349,31 @@ class SheetsSourceCheck(models.Model):
 
     class Meta:
         ordering = ['-verified_at', '-pk']
+
+
+class AccessRequest(models.Model):
+    email = models.EmailField()
+    account = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name='access_requests')
+    password_hash = models.CharField(max_length=128)
+    status = models.CharField(max_length=12, default='pending', choices=[('pending','Aguardando aprovação'),('approved','Aprovado'),('rejected','Recusado')])
+    created_at = models.DateTimeField(auto_now_add=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name='reviewed_access_requests')
+    class Meta:
+        ordering=['-created_at','-pk']
+        constraints=[models.UniqueConstraint(fields=['email'],condition=models.Q(status='pending'),name='one_pending_access_email')]
+
+
+class SupportEvent(models.Model):
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.PROTECT)
+    action = models.CharField(max_length=60)
+    object_type = models.CharField(max_length=30)
+    object_id = models.PositiveIntegerField()
+    reason = models.CharField(max_length=500)
+    created_at = models.DateTimeField(auto_now_add=True)
+    @property
+    def object_label(self):
+        return {'accessrequest':'Solicitação de acesso','user':'Conta','exchange':'Troca individual',
+                'bundleexchange':'Troca de estágios','allocation':'Divisão da dupla','sheetsource':'Fonte'}.get(self.object_type,'Registro')
+    class Meta:
+        ordering=['-created_at','-pk']

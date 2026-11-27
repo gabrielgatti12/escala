@@ -1,8 +1,8 @@
-"""Manual, previewed pilot: accepted regular exchanges in 23–29 November 2026 only."""
+"""Previewed Google writes for accepted future stages and monthly duties."""
 import hashlib
 import json
 from copy import deepcopy
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -17,8 +17,6 @@ from .identity import is_account_enabled
 from .models import Exchange, SheetSource, SheetsEditorConnection, SheetsWritePilot, SheetsWritePreview
 from .sheets import HOURS, digest, parse_shift_hours
 
-WEEK = date(2026,11,23)
-LAST = date(2026,11,29)
 TAB = 'Espelho Semanal'
 API = 'https://sheets.googleapis.com/v4/spreadsheets/'
 BLUE_COLOR = {'red':0,'green':0,'blue':1}
@@ -27,10 +25,8 @@ FONT_COLOR_FIELD = 'userEnteredFormat.textFormat.foregroundColorStyle'
 
 def pilot_sources():
     from .models import Shift
-    start=timezone.make_aware(datetime(2026,11,23))
-    end=start+timedelta(days=7)
-    ids=Shift.objects.filter(active=True,category='regular',starts_at__gte=start,starts_at__lt=end).exclude(source='').values_list('source',flat=True)
-    return SheetSource.objects.filter(enabled=True,format='weekly',spreadsheet_id__in=ids).order_by('name')
+    ids=Shift.objects.filter(active=True,starts_at__gt=timezone.now()).exclude(source='').values_list('source',flat=True)
+    return SheetSource.objects.filter(enabled=True,format__in=['weekly','plantoes','cinderelas'],spreadsheet_id__in=ids).order_by('name')
 
 
 def _is_bundle(exchange):
@@ -90,17 +86,28 @@ def _bundle_snapshot(exchange,entries):
 def _eligible(exchange,account):
     from .models import BundleExchangeItem
     pilot=SheetsWritePilot.objects.select_related('source').filter(key='pilot',enabled=True).first()
-    if not pilot or not pilot.source.enabled or pilot.source.format!='weekly':
-        raise EditorError('Selecione a fonte semanal e habilite o teste de 23–29/11/2026.')
+    if not pilot:
+        raise EditorError('Habilite a gravação nas planilhas importadas pelo painel administrativo.')
     if exchange.status!='accepted':raise EditorError('A troca precisa ter sido aceita pelos dois residentes.')
     entries=_entries(exchange)
     if (exchange.proposer.get_full_name() or exchange.proposer.username).casefold()==(exchange.recipient.get_full_name() or exchange.recipient.username).casefold():
-        raise EditorError('Os nomes dos residentes são ambíguos para este teste.')
+        raise EditorError('Os nomes dos residentes são ambíguos para esta gravação.')
+    source_ids={shift.source for shift,_,_,_ in entries}
+    if len(source_ids)!=1:raise EditorError('Esta gravação exige atividades no mesmo arquivo Google. Trocas entre arquivos precisam de conferência separada.')
+    source=SheetSource.objects.filter(spreadsheet_id=next(iter(source_ids)),enabled=True,format__in=['weekly','plantoes','cinderelas']).first()
+    if not source:raise EditorError('A fonte desta troca está desativada ou não tem formato de escrita reconhecido.')
+    if _is_bundle(exchange) and source.format!='weekly':raise EditorError('Conjuntos são permitidos apenas para estágios semanais.')
+    if not _is_bundle(exchange):
+        first,second=entries[0][0],entries[1][0]
+        if first.category!=second.category:raise EditorError('Os plantões precisam ser do mesmo tipo.')
+        if first.category!='regular' and not (first.resident_group==second.resident_group=='R1' or {first.resident_group,second.resident_group}<={'R2','R3'}):
+            raise EditorError('Grupos incompatíveis: R1 troca com R1; R2 e R3 trocam entre si.')
     for shift,old_owner,new_owner,side in entries:
-        if (not shift.active or shift.requires_reconciliation or shift.category!='regular' or
-                shift.source!=pilot.source.spreadsheet_id or shift.source_tab!=TAB or
-                not WEEK<=timezone.localdate(shift.starts_at)<=LAST or shift.starts_at<=timezone.now()):
-            raise EditorError('Este teste aceita apenas atividades futuras da mesma fonte semanal de 23–29/11/2026, sem conciliação.')
+        if (not shift.active or shift.requires_reconciliation or
+                (source.format=='weekly' and (shift.category!='regular' or shift.source_tab!=TAB)) or
+                (source.format!='weekly' and (shift.category not in ['cinderela','night','weekend'] or (source.format=='cinderelas' and shift.category!='cinderela'))) or
+                shift.starts_at<=timezone.now()):
+            raise EditorError('A gravação aceita apenas atividades futuras compatíveis com a fonte, sem conciliação.')
         if shift.resident_id!=new_owner.pk:raise EditorError('A titularidade da troca mudou; confira a escala antes de gravar.')
     ids=[entry[0].pk for entry in entries]
     bundles=BundleExchangeItem.objects.filter(exchange__status='accepted',shift_id__in=ids)
@@ -111,13 +118,13 @@ def _eligible(exchange,account):
     else:
         singles=singles.exclude(pk=exchange.pk)
     if bundles.exists() or singles.exists():
-        raise EditorError('Atividades com mais de uma troca aceita precisam de conferência; não entram neste teste inicial.')
+        raise EditorError('Atividades com mais de uma troca aceita exigem conciliação antes da gravação.')
     if not exchange.proposer.is_active or not exchange.recipient.is_active:
         raise EditorError('Um dos residentes está desativado.')
     connection=SheetsEditorConnection.objects.select_related('connected_by').filter(key='pilot',connected_by=account).first()
     if not connection or not is_account_enabled(connection.connected_by) or not connection.connected_by.is_superuser:
         raise EditorError('Conecte uma conta Google com acesso de editor.')
-    return pilot.source,connection
+    return source,connection
 
 
 def _request_json(session,method,url,**kwargs):
@@ -127,25 +134,25 @@ def _request_json(session,method,url,**kwargs):
         data=bytearray()
         for chunk in response.iter_content(65536):
             data.extend(chunk)
-            if len(data)>20*1024*1024:raise EditorError('A resposta Google excedeu o limite do teste.')
+            if len(data)>20*1024*1024:raise EditorError('A resposta Google excedeu o limite de leitura.')
         return json.loads(data)
     finally:
         response.close()
 
 
-def _read_book(session,source):
-    fields='sheets(properties(sheetId,title,gridProperties),merges,data(startRow,startColumn,rowData(values(userEnteredValue,effectiveValue))))'
-    payload=_request_json(session,'GET',API+source.spreadsheet_id,params={'ranges':"'Espelho Semanal'",'includeGridData':'true','fields':fields})
-    sheets=[s for s in payload.get('sheets',[]) if s.get('properties',{}).get('title')==TAB]
-    if len(sheets)!=1:raise EditorError('A aba Espelho Semanal não foi encontrada na fonte.')
+def _read_book(session,source,tab=TAB):
+    fields='sheets(properties(sheetId,title,gridProperties,hidden),merges,data(startRow,startColumn,rowData(values(userEnteredValue,effectiveValue))))'
+    payload=_request_json(session,'GET',API+source.spreadsheet_id,params={'ranges':"'"+tab.replace("'","''")+"'",'includeGridData':'true','fields':fields})
+    sheets=[s for s in payload.get('sheets',[]) if s.get('properties',{}).get('title')==tab]
+    if len(sheets)!=1:raise EditorError('A aba importada não foi encontrada na fonte.')
     sheet=sheets[0];grid=sheet['properties'].get('gridProperties',{})
-    if grid.get('rowCount',0)*grid.get('columnCount',0)>2_000_000:raise EditorError('A aba excede o limite deste teste.')
+    if grid.get('rowCount',0)*grid.get('columnCount',0)>2_000_000:raise EditorError('A aba excede o limite de leitura.')
     cells={}
     for block in sheet.get('data',[]):
         for row_index,row in enumerate(block.get('rowData',[]),block.get('startRow',0)+1):
             for column,value in enumerate(row.get('values',[]),block.get('startColumn',0)+1):
                 cells[row_index,column]=value
-                if len(cells)>2_000_000:raise EditorError('A aba excede o limite deste teste.')
+                if len(cells)>2_000_000:raise EditorError('A aba excede o limite de leitura.')
     return sheet,cells
 
 
@@ -153,10 +160,12 @@ def _read_name_formats(session,source,sheet,cells,slots):
     # Formatting on a whole weekly mirror can exceed 20 MB even when its values
     # are small. Read fonts only for the reviewed, occupied name cells.
     targets={(cell['row']+1,cell['column']+1) for slot,_,_,_ in slots for cell in slot['cells']}
-    ranges=[f"'{TAB}'!{get_column_letter(column)}{row}" for row,column in sorted(targets)]
+    tab=sheet['properties']['title']
+    quoted=tab.replace("'","''")
+    ranges=[f"'{quoted}'!{get_column_letter(column)}{row}" for row,column in sorted(targets)]
     fields='sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(userEnteredFormat(textFormat),effectiveFormat(textFormat),textFormatRuns))))'
     payload=_request_json(session,'GET',API+source.spreadsheet_id,params={'ranges':ranges,'includeGridData':'true','fields':fields})
-    matches=[item for item in payload.get('sheets',[]) if item.get('properties',{}).get('sheetId')==sheet['properties']['sheetId'] and item.get('properties',{}).get('title')==TAB]
+    matches=[item for item in payload.get('sheets',[]) if item.get('properties',{}).get('sheetId')==sheet['properties']['sheetId'] and item.get('properties',{}).get('title')==tab]
     if len(matches)!=1:raise EditorError('A aba mudou durante a leitura das fontes. Prepare outra conferência.')
     for block in matches[0].get('data',[]):
         for row,row_data in enumerate(block.get('rowData',[]),block.get('startRow',0)+1):
@@ -227,6 +236,9 @@ def _color_update(cell,write_name):
 
 
 def _slot(sheet,cells,shift,old_owner,new_owner):
+    if shift.category!='regular':
+        from .sheets_monthly import monthly_slot
+        return monthly_slot(sheet,cells,shift,old_owner,new_owner)
     try:
         col,row,end_col,end_row=range_boundaries(shift.source_cell)
         if row!=end_row or col+4!=end_col or col<2 or row<3:raise ValueError
@@ -286,13 +298,16 @@ def _app_state(exchange):
 
 def make_plan(exchange,session,account):
     source,connection=_eligible(exchange,account)
-    sheet,cells=_read_book(session,source)
     entries=_entries(exchange)
-    slots=[(_slot(sheet,cells,shift,old_owner,new_owner),old_owner,new_owner,side)
+    books={tab:_read_book(session,source,tab) for tab in sorted({shift.source_tab for shift,_,_,_ in entries})}
+    slots=[(_slot(*books[shift.source_tab],shift,old_owner,new_owner),old_owner,new_owner,side)
            for shift,old_owner,new_owner,side in entries]
-    _read_name_formats(session,source,sheet,cells,slots)
-    slots=[(_slot(sheet,cells,shift,old_owner,new_owner),old_owner,new_owner,side)
+    for tab,(sheet,cells) in books.items():
+        selected=[item for item,entry in zip(slots,entries) if entry[0].source_tab==tab]
+        _read_name_formats(session,source,sheet,cells,selected)
+    slots=[(_slot(*books[shift.source_tab],shift,old_owner,new_owner),old_owner,new_owner,side)
            for shift,old_owner,new_owner,side in entries]
+    sheet=next(iter(books.values()))[0]
     states={item['state'] for item,_,_,_ in slots}
     if len(states)!=1:raise EditorError('Só uma atividade ou parte do conjunto já reflete a troca. Confira a divergência antes de continuar.')
     already=states=={'final'}
@@ -305,12 +320,13 @@ def make_plan(exchange,session,account):
             'connection':connection.connected_at.isoformat(),'email':connection.email,
             'already_applied':already,'cells':[], 'summary':[],'app_state':_app_state(exchange)}
     if _is_bundle(exchange):result['bundle_fingerprint']=exchange.fingerprint
-    for item,old_owner,new_owner,side in slots:
+    for (item,old_owner,new_owner,side),entry in zip(slots,entries):
+        tab=entry[0].source_tab
         desired=item['name'] if already else canonical[new_owner.pk]
         result['summary'].append({'date':item['date'],'sector':item['sector'],'before':item['name'],'after':desired,'side':side})
         for cell in item['cells']:
-            result['cells'].append({**cell,'new_name':desired})
-    coordinates=[(cell['row'],cell['column']) for cell in result['cells']]
+            result['cells'].append({**cell,'new_name':desired,'sheet_id':books[tab][0]['properties']['sheetId'],'tab':tab})
+    coordinates=[(cell['sheet_id'],cell['row'],cell['column']) for cell in result['cells']]
     if len(coordinates)!=len(set(coordinates)):raise EditorError('As atividades apontam para a mesma célula; confira a origem.')
     result['needs_color']=any(not cell['font_is_blue'] for cell in result['cells'])
     return result
@@ -326,7 +342,7 @@ def _bundle(pk):
 
 
 def _preview(account,decision):
-    if not is_account_enabled(account) or not account.is_superuser:raise EditorError('Somente o administrador pode preparar este teste.')
+    if not is_account_enabled(account) or not account.is_superuser:raise EditorError('Somente o administrador pode preparar esta gravação.')
     source,_=_eligible(decision,account)
     try:
         with authorized_session(account) as session:plan=make_plan(decision,session,account)
@@ -353,7 +369,7 @@ def _fingerprint(plan):
 
 
 def apply_preview(account,pk):
-    if not is_account_enabled(account) or not account.is_superuser:raise EditorError('Somente o administrador pode gravar este teste.')
+    if not is_account_enabled(account) or not account.is_superuser:raise EditorError('Somente o administrador pode gravar esta troca.')
     with transaction.atomic():
         preview=SheetsWritePreview.objects.select_for_update().get(pk=pk,account=account)
         if preview.state!='preview' or timezone.now()-preview.created_at>timedelta(minutes=10):raise EditorError('Esta prévia já foi utilizada ou expirou. Prepare outra conferência.')
@@ -379,7 +395,7 @@ def apply_preview(account,pk):
             for cell in current['cells']:
                 if not current['already_applied'] or not cell['font_is_blue']:
                     value,fields=_color_update(cell,write_name=not current['already_applied'])
-                    requests.append({'updateCells':{'range':{'sheetId':current['sheet_id'],'startRowIndex':cell['row'],
+                    requests.append({'updateCells':{'range':{'sheetId':cell.get('sheet_id',current['sheet_id']),'startRowIndex':cell['row'],
                         'endRowIndex':cell['row']+1,'startColumnIndex':cell['column'],'endColumnIndex':cell['column']+1},
                         'rows':[{'values':[value]}], 'fields':fields}})
             if requests:

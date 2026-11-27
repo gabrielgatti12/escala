@@ -68,7 +68,7 @@ def notification_detail(request, pk):
     for item in payload.get('changes', [])[:20]:
         if isinstance(item, dict):
             changes.append({
-                'label': {'added': 'Atividade adicionada', 'removed': 'Atividade removida', 'updated': 'Atividade alterada'}.get(item.get('action'), 'Alteração'),
+                'label': {'added': 'Você passou a cumprir', 'removed': 'Você não está mais escalado', 'updated': 'Troca de atividade / atualização'}.get(item.get('action'), 'Alteração'),
                 'before': activity_details(item.get('before')), 'after': activity_details(item.get('after')),
             })
     link = note.link if note.link.startswith('/') and not note.link.startswith('//') else ''

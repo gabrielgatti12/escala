@@ -10,7 +10,9 @@ def _require_active_resident_ids(*resident_ids):
     from django.contrib.auth import get_user_model
     expected=set(resident_ids)
     active=get_user_model().objects.filter(pk__in=expected,is_active=True).count()
-    if None in expected or active!=len(expected):
+    from .models import ResidentAccess
+    suspended_login=ResidentAccess.objects.filter(resident_id__in=expected,account__is_active=False).exists()
+    if None in expected or active!=len(expected) or suspended_login:
         raise ValidationError('O acesso de um dos residentes está desativado. Peça ao administrador para revisar os acessos antes de continuar.')
 
 def exchange_group(shift):

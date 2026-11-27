@@ -154,24 +154,36 @@ def _description(record):
     status_label = allocation_labels.get(record['status'], '')
     suffix = f' ({status_label})' if status_label else ''
     notes=f' · Obs.: {record["notes"]}' if record.get('notes') else ''
-    return f'{date_label} {time_label} · {record["sector"]}{suffix}{notes}'
+    from .presentation import sector_label
+    return f'{date_label} {time_label} · {sector_label(record["sector"])}{suffix}{notes}'
 
 
 def _message(changes):
-    count = len(changes)
-    lines = [f'A planilha alterou {count} atividade{"s" if count != 1 else ""} da sua escala.']
-    for item in changes[:3]:
-        if item['action'] == 'updated':
-            line = f'Antes: {_description(item["before"])}. Agora: {_description(item["after"])}.'
-            if item.get('participants_changed'):
-                line += ' Os nomes indicados nessa atividade foram alterados.'
-        elif item['action'] == 'added':
-            line = f'Adicionada: {_description(item["after"])}.'
-        else:
-            line = f'Removida: {_description(item["before"])}.'
-        lines.append(line)
-    if count > 3:
-        lines.append(f'Confira as outras {count - 3} alterações na sua escala.')
+    lines=['Sua escala foi atualizada.']
+    removed=[item['before'] for item in changes if item['action']=='removed']
+    added=[item['after'] for item in changes if item['action']=='added']
+    if removed and added:
+        before='; '.join(_description(record) for record in removed[:3])
+        after='; '.join(_description(record) for record in added[:3])
+        lines.append(f'Trocado: {before} por {after}.')
+        if len(removed)>3 or len(added)>3:lines.append('Confira todas as atividades nos detalhes da troca.')
+    shown=0
+    for item in changes:
+        if removed and added and item['action'] in ['removed','added']:continue
+        if shown>=3:
+            lines.append('Confira as demais alterações na sua escala.');break
+        if item['action']=='updated':
+            before,after=item['before'],item['after']
+            if any(before.get(field)!=after.get(field) for field in ['sector','date','starts_at','ends_at','raw_time']):
+                line=f'Trocado: {_description(before)} por {_description(after)}.'
+            elif before.get('notes')!=after.get('notes'):
+                line=f'Observação em {_description({**after, "notes":""})}: de {before.get("notes") or "sem observação"} para {after.get("notes") or "sem observação"}.'
+            else:
+                line=f'Informações atualizadas em {_description(after)}.'
+            if item.get('participants_changed'):line+=' Os nomes indicados nessa atividade foram alterados.'
+        elif item['action']=='added':line=f'Você passou a cumprir: {_description(item["after"])}.'
+        else:line=f'Você não está mais escalado em: {_description(item["before"])}.'
+        lines.append(line);shown+=1
     return '\n'.join(lines)
 
 

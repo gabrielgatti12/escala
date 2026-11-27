@@ -1,1 +1,47 @@
-{% extends 'base.html' %}{% block content %}<div class="page-heading"><div><div class="eyebrow">CONFERÊNCIA ANTES DO CADASTRO</div><h1>E-mails para login</h1><p class="muted">Confirme a correspondência entre cada contato e o residente da escala. Os itens com pendência não serão aplicados.</p></div><a class="button secondary" href="/?tab=accounts">Voltar aos acessos</a></div><section class="panel contact-preview"><form method="post" action="{% url 'import_resident_contacts' %}">{% csrf_token %}<textarea name="contacts" hidden>{{ contact_text }}</textarea><input type="hidden" name="action" value="apply"><div class="account-table-scroll"><table><thead><tr><th>Aplicar</th><th>Nome fornecido</th><th>E-mail</th><th>Residente encontrado</th><th>Resultado da conferência</th></tr></thead><tbody>{% for row in contact_rows %}<tr><td><input type="checkbox" name="selected" value="{{ row.index }}" aria-label="Aplicar contato de {{ row.name }}" {% if row.ready %}checked{% else %}disabled{% endif %}></td><td>{{ row.name }}</td><td>{{ row.email }}</td><td>{{ row.resident.get_full_name|default:'—' }}</td><td><span class="badge {% if row.ready %}teal{% else %}amber{% endif %}">{% if row.ready %}Pronto{% else %}Revisar{% endif %}</span><p>{{ row.status }}</p></td></tr>{% empty %}<tr><td colspan="5">Nenhum contato válido para conferir. Volte e cole uma tabela com nomes e e-mails.</td></tr>{% endfor %}</tbody></table></div><div class="preview-actions"><p class="muted">Os e-mails serão normalizados para letras minúsculas. Nomes da escala, vínculos, privilégios e senhas existentes serão preservados.</p><button class="button primary">Aplicar contatos selecionados</button></div></form></section>{% endblock %}
+{% extends 'base.html' %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>E-mails para login</h1>
+    <p class="muted">Confira o nome da escala e o e-mail de cada residente antes de aplicar os contatos.</p>
+  </div>
+  <a class="button secondary" href="/?tab=accounts">Voltar aos acessos</a>
+</div>
+<section class="panel contact-preview">
+  <form id="restore-contact" method="post" action="{% url 'import_resident_contacts' %}">
+    {% csrf_token %}<textarea name="contacts" hidden>{{ contact_text }}</textarea>
+  </form>
+  <form method="post" action="{% url 'import_resident_contacts' %}">
+    {% csrf_token %}<textarea name="contacts" hidden>{{ contact_text }}</textarea>
+    <input type="hidden" name="action" value="apply">
+    <div class="account-table-scroll">
+      <table>
+        <thead><tr><th>Aplicar</th><th>Nome fornecido</th><th>E-mail</th><th>Residente encontrado</th><th>Resultado da conferência</th></tr></thead>
+        <tbody>
+        {% for row in contact_rows %}
+          <tr>
+            <td><input type="checkbox" name="selected" value="{{ row.index }}" aria-label="Aplicar contato de {{ row.name }}" {% if row.ready %}checked{% else %}disabled{% endif %}></td>
+            <td>{{ row.name }}</td><td>{{ row.email }}</td><td>{{ row.resident.get_full_name|default:'—' }}</td>
+            <td>
+              <span class="badge {% if row.ready %}teal{% else %}amber{% endif %}">{% if row.ready %}Pronto{% elif row.recovery_account %}Conta sem vínculo{% else %}Revisar{% endif %}</span>
+              <p>{{ row.status }}</p>
+              {% for account in row.conflicts %}
+                <p><a href="{% url 'admin:auth_user_change' account.pk %}">Conferir conta #{{ account.pk }} · {{ account.username }}</a>
+                {% if account.get_full_name %} · {{ account.get_full_name }}{% endif %}{% if not account.is_active %} · Desativada{% endif %}</p>
+              {% endfor %}
+              {% if row.recovery_account %}
+                <p>Confirme que a conta pertence a {{ row.resident.get_full_name }}. A restauração exige um novo primeiro acesso e encerra as sessões, os pedidos de acesso e as assinaturas de calendário anteriores.</p>
+                <button form="restore-contact" type="submit" name="restore" value="{{ row.index }}:{{ row.resident.pk }}:{{ row.recovery_account.pk }}" class="button secondary small-button">Conferi o titular e quero restaurar o vínculo</button>
+              {% endif %}
+            </td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="5">Volte e cole uma tabela com nomes e e-mails para conferir.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="preview-actions"><button class="button primary">Aplicar contatos selecionados</button></div>
+  </form>
+</section>
+{% endblock %}

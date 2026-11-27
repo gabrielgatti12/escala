@@ -13,7 +13,7 @@ from django.utils.crypto import salted_hmac
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods
 from .identity import is_account_enabled
-from .models import AccessRequest
+from .models import AccessRequest, ResidentAccess
 from .security import client_address, retry_after, record_failure
 
 
@@ -32,10 +32,20 @@ class AccessRequestForm(forms.Form):
 
 
 def matching_account(email):
-    from django.db.models import Q
-    matches=list(get_user_model().objects.filter(Q(email__iexact=email)|Q(username__iexact=email))[:2])
-    if len(matches)!=1:return None
-    account=matches[0]
+    from django.db.models import F, Q
+    matches = list(get_user_model().objects.filter(Q(email__iexact=email) | Q(username__iexact=email))[:3])
+    if len(matches) == 1:
+        account = matches[0]
+    elif len(matches) == 2:
+        # An imported resident can retain their own email after moving to an individual login.
+        link = ResidentAccess.objects.select_related('account').filter(
+            resident__in=matches, account__in=matches, account__username__iexact=email,
+        ).exclude(account_id=F('resident_id')).first()
+        if not link:
+            return None
+        account = link.account
+    else:
+        return None
     if (account.is_staff or account.is_superuser or account.has_usable_password()
             or not is_account_enabled(account)):return None
     return account

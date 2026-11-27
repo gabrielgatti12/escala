@@ -389,18 +389,27 @@ def create_resident_account(request):
 def import_resident_contacts(request):
     from django.http import HttpResponseForbidden
     from django.db import IntegrityError
-    from .contacts import contact_preview,apply_contacts
+    from .contacts import contact_preview,apply_contacts,restore_contact
     if not request.user.is_superuser:return HttpResponseForbidden('Somente o administrador pode importar contatos.')
     text=request.POST.get('contacts','')
     rows=[]
     try:
-        rows=contact_preview(text)
+        if 'restore' in request.POST:
+            index, resident_id, account_id = map(int, request.POST['restore'].split(':'))
+            restore_contact(text, index, resident_id, account_id, request.user)
+            messages.success(request,'Vínculo restaurado. O primeiro acesso já pode ser solicitado.')
+            return redirect('/?tab=accounts')
         if request.POST.get('action')=='apply':
             selected={int(value) for value in request.POST.getlist('selected')}
             accounts=apply_contacts(text,selected)
             messages.success(request,f'{len(accounts)} acessos configurados por e-mail. Senhas existentes foram preservadas.')
             return redirect('/?tab=accounts')
+        rows=contact_preview(text)
     except (ValidationError,ValueError,IntegrityError) as error:
+        try:
+            rows=contact_preview(text)
+        except ValidationError:
+            rows=[]
         message='; '.join(error.messages) if isinstance(error,ValidationError) else 'Não foi possível aplicar a tabela. Confira a prévia e os conflitos de contas.'
         messages.error(request,message)
     return render(request,'contacts_preview.html',{'tab':'accounts','contact_text':text,'contact_rows':rows})

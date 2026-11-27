@@ -1,0 +1,83 @@
+/* Layout refinement guided by unslop, Damir Sokolovsky (@heydamir), CC BY 4.0.
+   Activity colors remain the exact imported --source-bg values in app.css. */
+:root{--bg:#f7f8f9;--ink:#253330;--muted:#65716c;--line:#e1e6e3;--shadow:0 1px 3px #182b2208}
+body{font-size:14px;line-height:1.6;font-variant-numeric:tabular-nums}
+h1{font-weight:500;letter-spacing:0;font-size:30px}
+h2,h3{font-weight:600;letter-spacing:0}
+.eyebrow,.nav-label,.brand-caption,.topbar-label{letter-spacing:0;text-transform:none;font-weight:500;font-size:12px}
+.eyebrow{color:var(--muted);margin-bottom:8px}
+.sidebar{width:240px;padding:24px 16px;background:#202e2b}
+.workspace{margin-left:240px}
+.brand{padding:0 12px 32px;font-weight:500;letter-spacing:0;font-size:28px}
+.brand-caption{font-size:11px;opacity:.8;margin-top:8px}
+.nav-label{padding:0 12px 8px;opacity:.75}
+.main-nav{gap:4px}
+.main-nav>a{min-height:40px;padding:8px 12px;gap:12px;font-size:13px}
+.main-nav>a.active{background:#344640}
+.main-nav .icon{width:18px;height:18px;stroke-width:1.5}
+.sidebar-note{font-size:13px;line-height:1.7}
+.password-link,.logout{font-size:12px}
+.topbar{min-height:64px;padding:16px 32px}
+.topbar-label{color:var(--muted)}
+main{padding:32px;max-width:1600px;margin:0 auto}
+.page-heading{gap:24px;margin-bottom:24px}
+.page-heading p,.page-heading .muted{font-size:13px;line-height:1.6}
+.button{min-height:40px;font-size:13px;font-weight:500;gap:8px;padding:8px 16px;box-shadow:none}
+.primary,.primary:hover{box-shadow:none}
+.stats-grid{gap:16px;margin-bottom:24px}
+.stat{padding:20px;box-shadow:none}
+.stat-label{font-size:12px;line-height:1.5}
+.stat strong{font-size:30px;font-weight:500;margin:8px 0}
+.stat small{font-size:12px;color:var(--muted)}
+.stat-icon{display:none}
+.week-toolbar{padding:24px;gap:16px}
+.week-title h2{font-size:20px;font-weight:500}
+.week-title .muted,.layout-controls>span{font-size:12px}
+.layout-controls{padding:0 24px 16px;gap:16px}
+.board-filters{padding:0 24px 20px;gap:16px}
+.segmented a{font-size:12px;padding:8px 12px;font-weight:500}
+.resident-filter select{font-size:12px}
+.resident-filter .checkbox{font-size:12px}
+.day-heading{padding:16px;height:88px}
+.day-heading>span{font-size:12px;text-transform:none;letter-spacing:0}
+.day-heading strong{font-size:24px;font-weight:500}
+.day-heading small{font-size:11px;color:var(--muted)}
+.shift-card{padding:16px 12px 12px;box-shadow:none}
+.shift-card h3{font-size:13px;font-weight:600;line-height:1.5;margin:12px 0}
+.shift-card .shift-time{font-size:12px;font-weight:600;color:var(--ink)}
+.shift-card .resident-name,.shift-card .shared-names,.shift-card .card-action{font-size:12px}
+.shift-card .card-actions{gap:8px;margin-top:12px;padding-top:8px}
+.activity-notes,.activity-notes strong{font-size:11px;line-height:1.6}
+.sector-row-label h3{font-size:12px;font-weight:600}
+.month-table{min-width:1050px}
+.month-table th{font-size:12px;text-transform:none;padding:12px;color:var(--muted)}
+.month-sector h3{font-size:12px;font-weight:600;line-height:1.5}
+.month-sector .month-event,.month-sector .month-event strong,.month-sector .month-event>span{font-size:11px;line-height:1.6}
+.request-main>strong{font-size:14px}
+.request-main p,.request-explanation,.source-card p.muted{font-size:13px;color:var(--muted)}
+.badge{font-size:11px;font-weight:500}
+.board-footer,.legend{font-size:11px}
+.auth-main{background:var(--bg)}
+@media(max-width:800px){
+ .sidebar{width:100%;padding:16px;position:relative}
+ .brand{padding:0 0 16px;font-size:26px}
+ .main-nav>a{font-size:12px;min-height:40px}
+ .workspace{margin-left:0}
+ .topbar{padding:12px 20px;gap:12px}
+ .topbar-label{display:none}
+ main{padding:24px 16px}
+ .page-heading{flex-wrap:wrap;gap:16px}
+ .page-heading h1{font-size:28px}
+ .page-heading p,.page-heading .muted{font-size:13px;max-width:none}
+ .page-heading .eyebrow{font-size:12px}
+ .heading-actions{justify-content:flex-start}
+ .page-heading .button{font-size:12px;margin:0;min-height:40px}
+ .stat{padding:16px 12px}
+ .stat-label{font-size:11px;min-height:32px}
+ .stat small{font-size:11px;min-height:32px}
+ .week-toolbar{padding:20px 16px}
+ .board-filters,.layout-controls{padding-left:16px;padding-right:16px}
+ .sector-row-label h3{font-size:12px}
+ .resident-filter .checkbox{font-size:11px}
+ .legend{font-size:11px;line-height:1.6}
+}

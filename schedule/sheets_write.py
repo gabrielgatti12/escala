@@ -15,6 +15,7 @@ from openpyxl.utils.datetime import from_excel
 from .google_editor import EditorError, authorized_session
 from .identity import is_account_enabled
 from .models import Exchange, SheetSource, SheetsEditorConnection, SheetsWritePilot, SheetsWritePreview
+from .source_metadata import ADMINISTRATIVE_FONT
 from .sheets import HOURS, digest, parse_shift_hours
 
 TAB = 'Espelho Semanal'
@@ -141,11 +142,15 @@ def _request_json(session,method,url,**kwargs):
 
 
 def _read_book(session,source,tab=TAB):
-    fields='sheets(properties(sheetId,title,gridProperties,hidden),merges,data(startRow,startColumn,rowData(values(userEnteredValue,effectiveValue))))'
+    fields=('properties(spreadsheetTheme(themeColors)),'
+            'sheets(properties(sheetId,title,gridProperties,hidden),merges,data(startRow,startColumn,rowData(values(userEnteredValue,effectiveValue))))')
     payload=_request_json(session,'GET',API+source.spreadsheet_id,params={'ranges':"'"+tab.replace("'","''")+"'",'includeGridData':'true','fields':fields})
     sheets=[s for s in payload.get('sheets',[]) if s.get('properties',{}).get('title')==tab]
     if len(sheets)!=1:raise EditorError('A aba importada não foi encontrada na fonte.')
     sheet=sheets[0];grid=sheet['properties'].get('gridProperties',{})
+    theme = payload.get('properties', {}).get('spreadsheetTheme', {})
+    sheet['_theme_colors'] = {pair['colorType']:pair['color'].get('rgbColor')
+                             for pair in theme.get('themeColors', [])}
     if grid.get('rowCount',0)*grid.get('columnCount',0)>2_000_000:raise EditorError('A aba excede o limite de leitura.')
     cells={}
     for block in sheet.get('data',[]):
@@ -156,24 +161,37 @@ def _read_book(session,source,tab=TAB):
     return sheet,cells
 
 
-def _read_name_formats(session,source,sheet,cells,slots):
+def _read_name_formats(session,source,sheet,cells,references):
     # Formatting on a whole weekly mirror can exceed 20 MB even when its values
     # are small. Read fonts only for the reviewed, occupied name cells.
-    targets={(cell['row']+1,cell['column']+1) for slot,_,_,_ in slots for cell in slot['cells']}
     tab=sheet['properties']['title']
+    targets = set()
+    for reference in references:
+        try:
+            col, row, end_col, end_row = range_boundaries(reference)
+            if row != end_row or not row or not col or end_col != col + (4 if tab == TAB else 0):
+                continue
+        except (ValueError, TypeError):
+            continue  # _slot reports invalid coordinates when validating the decision.
+        for column in ((col+3, col+4) if tab == TAB else (col,)):
+            if (row,column) in cells and cells[row,column].get('effectiveValue'):
+                targets.add((row,column))
+    if not targets:
+        return
     quoted=tab.replace("'","''")
     ranges=[f"'{quoted}'!{get_column_letter(column)}{row}" for row,column in sorted(targets)]
     fields='sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(userEnteredFormat(textFormat),effectiveFormat(textFormat),textFormatRuns))))'
-    payload=_request_json(session,'GET',API+source.spreadsheet_id,params={'ranges':ranges,'includeGridData':'true','fields':fields})
-    matches=[item for item in payload.get('sheets',[]) if item.get('properties',{}).get('sheetId')==sheet['properties']['sheetId'] and item.get('properties',{}).get('title')==tab]
-    if len(matches)!=1:raise EditorError('A aba mudou durante a leitura das fontes. Prepare outra conferência.')
-    for block in matches[0].get('data',[]):
-        for row,row_data in enumerate(block.get('rowData',[]),block.get('startRow',0)+1):
-            for column,value in enumerate(row_data.get('values',[]),block.get('startColumn',0)+1):
-                if (row,column) in targets:
-                    target=cells[row,column]
-                    for field in ['userEnteredFormat','effectiveFormat','textFormatRuns']:
-                        if field in value:target[field]=value[field]
+    for start in range(0, len(ranges), 50):
+        payload=_request_json(session,'GET',API+source.spreadsheet_id,params={'ranges':ranges[start:start+50],'includeGridData':'true','fields':fields})
+        matches=[item for item in payload.get('sheets',[]) if item.get('properties',{}).get('sheetId')==sheet['properties']['sheetId'] and item.get('properties',{}).get('title')==tab]
+        if len(matches)!=1:raise EditorError('A aba mudou durante a leitura das fontes. Prepare outra conferência.')
+        for block in matches[0].get('data',[]):
+            for row,row_data in enumerate(block.get('rowData',[]),block.get('startRow',0)+1):
+                for column,value in enumerate(row_data.get('values',[]),block.get('startColumn',0)+1):
+                    if (row,column) in targets:
+                        target=cells[row,column]
+                        for field in ['userEnteredFormat','effectiveFormat','textFormatRuns']:
+                            if field in value:target[field]=value[field]
 
 
 def _value(cells,row,col):
@@ -186,6 +204,17 @@ def _matches(name,person):
     name=' '.join(str(name).split())
     key=f'{slugify(name)[:100]}-{digest(name.casefold())[:8]}'
     return person.username==key or name.casefold()==' '.join((person.get_full_name() or person.username).split()).casefold()
+
+
+def _administrative_font(cell, theme_colors):
+    for field in ('effectiveFormat', 'userEnteredFormat'):
+        font = cell.get(field, {}).get('textFormat', {})
+        style = font.get('foregroundColorStyle', {})
+        rgb = style.get('rgbColor') or theme_colors.get(style.get('themeColor')) or font.get('foregroundColor')
+        if isinstance(rgb, dict):
+            color = '#' + ''.join(f'{round(rgb.get(channel, 0) * 255):02X}' for channel in ('red','green','blue'))
+            return color == ADMINISTRATIVE_FONT
+    return False
 
 
 def _blue_text_format(text_format):
@@ -270,6 +299,7 @@ def _slot(sheet,cells,shift,old_owner,new_owner):
         name=_value(cells,row,column)
         if name is None or (isinstance(name,str) and not name.strip()):continue
         if not isinstance(name,str):raise EditorError('O nome na planilha não é um texto válido.')
+        if _administrative_font(cells[row,column],sheet.get('_theme_colors', {})):continue
         for merge in sheet.get('merges',[]):
             if merge.get('startRowIndex',0)<=row-1<merge.get('endRowIndex',0) and merge.get('startColumnIndex',0)<=column-1<merge.get('endColumnIndex',0):
                 if (merge.get('startRowIndex')!=row-1 or merge.get('endRowIndex')!=row or merge.get('startColumnIndex',0)<col+2 or merge.get('endColumnIndex',0)>col+4):
@@ -300,11 +330,9 @@ def make_plan(exchange,session,account):
     source,connection=_eligible(exchange,account)
     entries=_entries(exchange)
     books={tab:_read_book(session,source,tab) for tab in sorted({shift.source_tab for shift,_,_,_ in entries})}
-    slots=[(_slot(*books[shift.source_tab],shift,old_owner,new_owner),old_owner,new_owner,side)
-           for shift,old_owner,new_owner,side in entries]
     for tab,(sheet,cells) in books.items():
-        selected=[item for item,entry in zip(slots,entries) if entry[0].source_tab==tab]
-        _read_name_formats(session,source,sheet,cells,selected)
+        references = {shift.source_cell for shift,_,_,_ in entries if shift.source_tab == tab}
+        _read_name_formats(session,source,sheet,cells,references)
     slots=[(_slot(*books[shift.source_tab],shift,old_owner,new_owner),old_owner,new_owner,side)
            for shift,old_owner,new_owner,side in entries]
     sheet=next(iter(books.values()))[0]

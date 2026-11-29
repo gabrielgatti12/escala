@@ -121,6 +121,24 @@ def validate_weekly_input(book,rows,days):
                 if (HOURS.fullmatch(str(raw_hours or '')) or has_names) and (name_cell in missing or (isinstance(name,str) and name.startswith('='))):
                     raise SheetFormatError(f'Fórmula sem nome confirmado em {name_cell}; dados anteriores preservados.')
 
+def retire_divisions_for_marked_row(activities, allocated_metadata):
+    """The source now assigns the row directly. Keep any subsequent accepted swaps for review."""
+    retired, conflicts = set(), set()
+    for activity in activities:
+        finals = Shift.objects.filter(external_id__in=allocated_metadata[activity.pk])
+        exchanged = finals.filter(Q(offers__status='accepted') | Q(requests__status='accepted')
+                                  | Q(bundle_items__exchange__status='accepted'))
+        held = set(exchanged.values_list('pk', flat=True))
+        if held:
+            Shift.objects.filter(pk__in=held).update(requires_reconciliation=True, wants_exchange=False)
+            conflicts.update(held)
+        else:
+            retired.update(finals.filter(active=True).values_list('pk', flat=True))
+            finals.update(active=False, wants_exchange=False)
+            SharedActivity.objects.filter(pk=activity.pk).update(active=False)
+    return retired, conflicts
+
+
 @transaction.atomic
 def sync_workbook(book, source):
     state,_=SyncState.objects.get_or_create(source=source)
@@ -131,7 +149,7 @@ def sync_workbook(book, source):
     before=snapshot_source(source,now=snapshot_time) if previous_success else {}
     if 'Espelho Semanal' not in book.sheetnames:
         raise SheetFormatError('Aba Espelho Semanal ausente; nada foi alterado.')
-    from .source_metadata import theme_palette,heading_colors,right_note,update_metadata
+    from .source_metadata import ADMINISTRATIVE_FONT, color_hex, theme_palette,heading_colors,right_note,update_metadata
     cell_rows=list(book['Espelho Semanal'].iter_rows())
     rows=[[cell.value for cell in row] for row in cell_rows]
     palette=theme_palette(book)
@@ -171,6 +189,11 @@ def sync_workbook(book, source):
         for activity_id in [mine_id,theirs_id]:
             allocated_metadata[activity_id].append(f'allocation:{allocation_id}:{activity_id}')
     seen=[]; shared_seen=[]; incomplete_seen=[]; rest_count=0; occurrences={}; preserved=0; conflict_ids=set()
+    assigned_slots = defaultdict(list)
+    for activity in SharedActivity.objects.filter(pk__in=allocated_metadata, source=source):
+        assigned_slots[(timezone.localdate(activity.starts_at), activity.source_cell)].append(activity)
+    retired_allocation_ids = set()
+    has_administrative_names = False
     for col,day in days:
         sector=''; location='';sector_colors={'source_background':'','source_foreground':''}
         for row_number,row in enumerate(rows[2:],3):
@@ -178,14 +201,32 @@ def sync_workbook(book, source):
             if row and row[0]:
                 location=str(row[0]).strip()
             match=HOURS.fullmatch(str(cell(1) or ''))
-            has_names=any(isinstance(cell(offset),str) and cell(offset).strip() for offset in [4,5])
+            names = []
+            marked = False
+            for offset in (4, 5):
+                name = cell(offset)
+                if not isinstance(name, str) or not name.strip():
+                    continue
+                font = cell_rows[row_number-1][col+offset].font
+                if color_hex(font.color if font else None, palette) == ADMINISTRATIVE_FONT:
+                    marked = True
+                else:
+                    names.append(name.strip())
+            has_names = bool(names)
             source_cell=f'{get_column_letter(col+2)}{row_number}:{get_column_letter(col+6)}{row_number}'
+            if marked:
+                has_administrative_names = True
+                retired, conflicts = retire_divisions_for_marked_row(assigned_slots.get((day, source_cell), ()),
+                                                                    allocated_metadata)
+                retired_allocation_ids.update(retired)
+                conflict_ids.update(conflicts)
+                if conflicts:
+                    continue
             parsed=parse_shift_hours(day,cell(1))
             metadata={**sector_colors,'notes':right_note(row,col)}
             pending_restored=pending_reverted_cells.get(source_cell,[])
             if pending_restored:
-                parsed_people={resident_for(cell(offset)).pk for offset in [4,5]
-                               if isinstance(cell(offset),str) and cell(offset).strip()}
+                parsed_people={resident_for(name).pk for name in names}
                 if (any((item.source_snapshot or {}).get('google_revert_check_conflict') for item in pending_restored)
                     or len(parsed_people)!=1 or parsed is None or any(
                     (item.starts_at,item.ends_at,item.sector)!=(parsed[0],parsed[1],f'{location} · {sector}'[:120])
@@ -200,11 +241,11 @@ def sync_workbook(book, source):
                         seen.append(restored.external_id);conflict_ids.add(restored.pk)
                         preserved+=1
                     continue
-            if match and not has_names: continue
+            if not has_names and (match or marked): continue
             if parsed is None and has_names:
                 if not sector:
                     raise SheetFormatError(f'Linha {row_number}: setor não identificado.')
-                users=[resident_for(cell(offset)) for offset in [4,5] if isinstance(cell(offset),str) and cell(offset).strip()]
+                users=[resident_for(name) for name in names]
                 key=f'{source}|{day}|{source_cell}|{sector}|'+','.join(u.username for u in users)
                 external_id=digest(key)
                 incomplete_seen.append(external_id)
@@ -226,7 +267,6 @@ def sync_workbook(book, source):
                 raise SheetFormatError(f'Linha {row_number}: setor não identificado acima dos nomes; importação cancelada.')
             source_cell=f'{get_column_letter(col+2)}{row_number}:{get_column_letter(col+6)}{row_number}'
             start,end=parsed
-            names=[cell(offset).strip() for offset in [4,5] if isinstance(cell(offset),str) and cell(offset).strip()]
             # F/G may repeat the same person, including differences in spacing
             # or capitalization. Resolve identities before deciding it is a pair.
             users=list({user.pk:user for user in (resident_for(name) for name in sorted(set(names)))}.values())
@@ -238,7 +278,7 @@ def sync_workbook(book, source):
                 activity,_=SharedActivity.objects.update_or_create(external_id=ext,defaults={'source':source,'active':True,'source_cell':source_cell,'starts_at':start,'ends_at':end,'sector':label,**metadata})
                 activity.residents.set(users)
                 if activity.pk in allocated_metadata:
-                    Shift.objects.filter(external_id__in=allocated_metadata[activity.pk]).update(**metadata)
+                    Shift.objects.filter(external_id__in=allocated_metadata[activity.pk]).update(active=True, **metadata)
                 continue
             for user in users:
                 label=f'{location} · {sector}'[:120]
@@ -317,12 +357,12 @@ def sync_workbook(book, source):
                     preserved+=1
                     continue
                 Shift.objects.update_or_create(external_id=ext,defaults={'source':source,'active':True,'source_cell':source_cell,'resident':user,'starts_at':start,'ends_at':end,'sector':label,**metadata})
-    if not seen and not shared_seen and not incomplete_seen:
+    if not seen and not shared_seen and not incomplete_seen and not has_administrative_names:
         raise SheetFormatError('Nenhum horário reconhecido; sincronização cancelada para preservar os dados.')
     removed_shared=list(SharedActivity.objects.filter(source=source,allocated_to__isnull=True).exclude(external_id__in=shared_seen).values_list('pk',flat=True))
     SharedActivity.objects.filter(pk__in=removed_shared).update(active=False)
     Allocation.objects.filter(status='pending').filter(Q(mine_id__in=removed_shared)|Q(theirs_id__in=removed_shared)).update(status='cancelled',resolved_at=timezone.now())
-    assigned_obsolete=SharedActivity.objects.filter(source=source,allocated_to__isnull=False).exclude(external_id__in=shared_seen).count()
+    assigned_obsolete=SharedActivity.objects.filter(source=source,active=True,allocated_to__isnull=False).exclude(external_id__in=shared_seen).count()
     obsolete=Shift.objects.filter(source=source).exclude(external_id__in=seen)
     protected=list(Exchange.objects.filter(status='accepted').values_list('offered_id','requested_id'))
     awaiting_export={item.pk for items in pending_reverted_cells.values() for item in items
@@ -335,11 +375,12 @@ def sync_workbook(book, source):
     held.update(requires_reconciliation=True,wants_exchange=False)
     removed=list(obsolete.exclude(pk__in=protected_ids).values_list('pk',flat=True))
     obsolete.exclude(pk__in=protected_ids).update(active=False)
+    removed.extend(retired_allocation_ids)
     Exchange.objects.filter(status='pending').filter(Q(offered_id__in=removed)|Q(requested_id__in=removed)).update(status='cancelled',resolved_at=timezone.now())
     cancel_pending_bundles(set(removed)|conflict_ids,now=timezone.now())
-    if conflict_ids:
+    if conflict_ids or retired_allocation_ids:
         from .models import ExchangeTopic
-        ExchangeTopic.objects.filter(shift_id__in=conflict_ids,closed_at__isnull=True).update(closed_at=timezone.now())
+        ExchangeTopic.objects.filter(shift_id__in=conflict_ids | retired_allocation_ids,closed_at__isnull=True).update(closed_at=timezone.now())
     IncompleteActivity.objects.filter(source=source).exclude(external_id__in=incomplete_seen).delete()
     # The weekly mirror is authoritative. Do not fabricate daily assignments
     # by expanding reference rotations over their entire date ranges.

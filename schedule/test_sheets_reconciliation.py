@@ -66,10 +66,10 @@ class ConfirmedSingleReversalTests(TestCase):
             self.assertTrue(shift.source_snapshot['google_revert_export_pending'])
             self.assertEqual(shift.source_snapshot['google_revert_previous_owner'], previous[shift.pk])
         self.assertTrue(all(call[0] == 'GET' for call in self.google.calls))
-        self.assertEqual(len(self.google.calls), 1)
+        self.assertEqual(len(self.google.calls), 2)
         reconcile_confirmed_writes(self.admin)
         self.assertEqual(Notification.objects.filter(title='Troca desfeita na planilha').count(), 2)
-        self.assertEqual(len(self.google.calls), 2)
+        self.assertEqual(len(self.google.calls), 4)
 
     def test_second_source_edit_before_export_ack_is_flagged_until_authenticated_originals_return(self):
         self.confirmed()
@@ -345,7 +345,7 @@ class ConfirmedSingleReversalTests(TestCase):
         self.assertEqual(reconcile_confirmed_writes(self.admin).reverted, 1)
         self.assertEqual(SheetsSourceCheck.objects.get().preview_id, latest.pk)
         self.assertEqual(set(SheetsWritePreview.objects.values_list('state', flat=True)), {'reverted'})
-        self.assertEqual(len(self.google.calls), 1)
+        self.assertEqual(len(self.google.calls), 2)
 
     def test_refresh_post_runs_authoritative_check_and_enqueues_regular_import(self):
         self.confirmed()
@@ -355,7 +355,7 @@ class ConfirmedSingleReversalTests(TestCase):
         self.exchange.refresh_from_db()
         self.assertEqual(self.exchange.status, 'reverted')
         self.assertIsNotNone(SyncHeartbeat.objects.get().refresh_requested_at)
-        self.assertEqual([call[0] for call in self.google.calls], ['GET'])
+        self.assertEqual([call[0] for call in self.google.calls], ['GET', 'GET'])
 
     def test_refresh_get_resident_and_missing_csrf_do_not_read_google(self):
         self.confirmed()
@@ -415,7 +415,7 @@ class ConfirmedBundleReversalTests(TestCase):
         self.assertEqual((self.bundle.resolved_at, self.bundle.proposer_acknowledged_at, self.bundle.recipient_acknowledged_at), timestamps)
         self.assertEqual({shift.pk for shift in reverted_identity_slots(self.source.spreadsheet_id)}, set(before))
         self.assertEqual(Notification.objects.filter(title='Troca desfeita na planilha').count(), 2)
-        self.assertEqual([call[0] for call in self.google.calls], ['GET'])
+        self.assertEqual([call[0] for call in self.google.calls], ['GET', 'GET'])
 
     def test_partial_two_for_one_undo_and_changed_consent_restore_nothing(self):
         self.confirmed()

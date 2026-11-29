@@ -102,6 +102,34 @@ class WeeklyWritePilotTests(TestCase):
 
     def preview(self):return preview_exchange(self.admin,self.exchange.pk)
 
+    def test_write_and_undo_preserve_administrative_name(self):
+        from .sheets_reconciliation import reconcile_confirmed_writes
+        orange = {'red':247/255,'green':152/255,'blue':29/255}
+        name = {'stringValue':'Pessoa em congresso'}
+        other = self.google.cell(3, 6)
+        other.update(effectiveValue=name, userEnteredValue=name,
+                     effectiveFormat={'textFormat':{'foregroundColorStyle':{'rgbColor': orange}}})
+        original = copy.deepcopy(other)
+        preview = self.preview()
+        self.assertEqual([cell['address'] for cell in preview.plan['cells']], ['F4','M4'])
+        self.assertEqual(apply_preview(self.admin, preview.pk).state, 'done')
+        self.assertEqual(other, original)
+        for col, owner in [(5, self.a), (12, self.b)]:
+            value = {'stringValue':owner.get_full_name()}
+            self.google.cell(3, col).update(effectiveValue=value, userEnteredValue=value)
+        with patch('schedule.sheets_reconciliation.authorized_session', return_value=self.google):
+            self.assertEqual(reconcile_confirmed_writes(self.admin).reverted, 1)
+        self.assertEqual(other, original)
+
+    def test_administrative_marker_added_after_preview_blocks_write(self):
+        preview = self.preview()
+        rgb = {'red':247/255, 'green':152/255, 'blue':29/255}
+        self.google.data['properties'] = {'spreadsheetTheme':{'themeColors':[{'colorType':'ACCENT1','color':{'rgbColor':rgb}}]}}
+        self.google.cell(3, 5)['effectiveFormat'] = {'textFormat':{'foregroundColorStyle':{'themeColor':'ACCENT1'}}}
+        result = apply_preview(self.admin, preview.pk)
+        self.assertEqual(result.state, 'conflict')
+        self.assertFalse(any(call[0] == 'POST' for call in self.google.calls))
+
     def test_preview_reads_only_and_changes_names_not_formulas_until_confirmation(self):
         result=self.preview()
         self.assertEqual(result.state,'preview')

@@ -20,7 +20,7 @@ from .models import (
     BundleExchange, BundleExchangeItem, Exchange, ExchangeTopic, Notification,
     SheetsEditorConnection, SheetsSourceCheck, SheetsWritePreview, Shift,
 )
-from .sheets_write import TAB, _bundle_snapshot, _decision, _entries, _is_bundle, _matches, _read_book, _slot
+from .sheets_write import TAB, _bundle_snapshot, _decision, _entries, _is_bundle, _matches, _read_book, _read_name_formats, _slot
 
 
 @dataclass
@@ -298,6 +298,10 @@ def reconcile_confirmed_writes(account):
                 try:
                     tabs={record.get('tab',TAB) for item in previews for record in item.plan.get('app_state',[]) if isinstance(record,dict)}
                     books={tab:_read_book(session,source,tab) for tab in sorted(tabs)}
+                    if TAB in books:
+                        references = {record['cell'] for item in previews for record in item.plan.get('app_state', [])
+                                      if isinstance(record, dict) and record.get('tab', TAB) == TAB and record.get('cell')}
+                        _read_name_formats(session, source, *books[TAB], references)
                     sheet,cells=next(iter(books.values()))
                 except Exception as error:
                     # OAuth/transport errors can include secrets: never echo their text.

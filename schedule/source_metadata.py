@@ -5,6 +5,8 @@ from xml.etree import ElementTree
 
 from openpyxl.styles.colors import COLOR_INDEX
 
+ADMINISTRATIVE_FONT = '#F7981D'
+
 HEX=re.compile(r'^[0-9A-Fa-f]{6}$')
 
 

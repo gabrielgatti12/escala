@@ -94,6 +94,71 @@ class WeeklySourceMetadataTests(TestCase):
         sheet['A3'] = 'INSTITUTO'
         return book
 
+    def test_orange_name_is_excluded_in_each_day_block_on_resync(self):
+        book = self.workbook()
+        sync_workbook(book, self.source)
+        orange = Font(color='FFF7981D')
+        sheet = book.active
+        sheet['F5'].font = orange
+        sheet['N5'].font = orange
+        sheet['T6'].font = orange
+        sheet['G6'] = 'Pessoa Cobertura'
+        sheet['F6'].font = orange
+        sheet['T5'].fill = PatternFill('solid', fgColor='F7981D')
+        stream = BytesIO()
+        book.save(stream)
+        exported = load_export(stream.getvalue())
+        try:
+            for _ in range(2):
+                sync_workbook(exported, self.source)
+        finally:
+            exported.close()
+        defined = Shift.objects.filter(source=self.source, active=True)
+        self.assertEqual(defined.get(source_cell='C5:G5').resident.first_name, 'Pessoa Dupla B 0')
+        self.assertEqual(defined.get(source_cell='J5:N5').resident.first_name, 'Pessoa Dupla A 1')
+        self.assertEqual(list(SharedActivity.objects.filter(active=True).values_list('source_cell', flat=True)), ['Q5:U5'])
+        incomplete = IncompleteActivity.objects.get(source_cell='C6:G6')
+        self.assertEqual(list(incomplete.residents.values_list('first_name', flat=True)), ['Pessoa Cobertura'])
+        self.assertFalse(IncompleteActivity.objects.filter(source_cell='Q6:U6').exists())
+
+    def test_orange_marker_replaces_confirmed_division_without_duplicate(self):
+        book = self.workbook()
+        sheet = book.active
+        sheet['B7'] = 'Outro estágio'
+        sheet['C8'] = '13-17'
+        sheet['F8'] = sheet['F5'].value
+        sheet['G8'] = sheet['G5'].value
+        sync_workbook(book, self.source)
+        first = SharedActivity.objects.get(source_cell='C5:G5')
+        second = SharedActivity.objects.get(source_cell='C8:G8')
+        proposer, recipient = first.residents.order_by('pk')
+        proposal = propose_allocation(proposer, first.pk, second.pk)
+        respond_allocation(recipient, proposal.pk, 'accept')
+        orange_cell = sheet['F5'] if sheet['F5'].value == proposer.first_name else sheet['G5']
+        orange_cell.font = Font(color='F7981D')
+        sync_workbook(book, self.source)
+        derived = Shift.objects.get(external_id=f'allocation:{proposal.pk}:{first.pk}')
+        self.assertFalse(derived.active)
+        self.assertEqual(Shift.objects.get(active=True, source_cell='C5:G5').resident, recipient)
+        self.assertFalse(SharedActivity.objects.filter(pk=first.pk, active=True).exists())
+        orange_cell.font = Font(color='000000')
+        sync_workbook(book, self.source)
+        derived.refresh_from_db()
+        self.assertTrue(derived.active)
+        self.assertFalse(Shift.objects.filter(source_cell='C5:G5', active=True).exists())
+
+    def test_every_name_marked_clears_previous_assignments(self):
+        book = self.workbook()
+        sync_workbook(book, self.source)
+        for offset in (0, 7, 14):
+            for row in (4, 5, 6):
+                for column in (6, 7):
+                    book.active.cell(row, column+offset).font = Font(color='F7981D')
+        sync_workbook(book, self.source)
+        self.assertFalse(Shift.objects.filter(active=True).exists())
+        self.assertFalse(SharedActivity.objects.filter(active=True).exists())
+        self.assertFalse(IncompleteActivity.objects.exists())
+
     def test_original_heading_colors_and_right_notes_reach_all_activity_types(self):
         sync_workbook(self.workbook(), self.source)
         for index, (fill, note) in enumerate([

@@ -97,7 +97,7 @@ class CalendarSubscriptionTests(TestCase):
         subscription.refresh_from_db()
         self.assertFalse(subscription.enabled)
 
-    def test_feed_is_public_but_only_includes_active_confirmed_own_shifts(self):
+    def test_feed_excludes_inactive_foreign_and_unpaired_activities(self):
         inactive = Shift.objects.create(
             external_id='inactive-feed-shift', resident=self.resident, starts_at=self.start,
             ends_at=self.start + timedelta(hours=3), sector='Inactive private activity', active=False,
@@ -120,6 +120,57 @@ class CalendarSubscriptionTests(TestCase):
         self.assertNotContains(response, shared.sector)
         self.assertNotContains(response, self.account.username)
         self.assertContains(response, f'DTSTART:{self.start.astimezone(utc.utc):%Y%m%dT%H%M%SZ}')
+
+    def test_both_mirror_options_until_acceptance_then_each_residents_own_shift(self):
+        from .services import propose_allocation, respond_allocation
+
+        start = self.start + timedelta(days=1)
+        first, second = [
+            SharedActivity.objects.create(external_id=f'mirror-{i}', source='test-week', starts_at=start,
+                                          ends_at=start+timedelta(hours=hours), sector=sector)
+            for i, (hours, sector) in enumerate([(4, 'HOSPITAL · Retina'), (3, 'INSTITUTO · Pré-Op')])
+        ]
+        for activity in (first, second):
+            activity.residents.set([self.resident, self.other])
+        other_client = Client()
+        other_client.force_login(self.other)
+        urls = [reverse('calendar_feed', args=[self.create_subscription(client)])
+                for client in (self.client, other_client)]
+        stranger = get_user_model().objects.create_user('calendar-third', password='fixture-password')
+        outsider = Client()
+        outsider.force_login(stranger)
+        SharedActivity.objects.create(external_id='other-pair', source='test-week', starts_at=start,
+                                      ends_at=start+timedelta(hours=2), sector='Outra dupla').residents.set([stranger,self.other])
+        third_url = reverse('calendar_feed', args=[self.create_subscription(outsider)])
+
+        def read(url):
+            response = Client().get(url, secure=True)
+            self.assertEqual(response.status_code, 200)
+            return response.content.decode().replace('\r\n ', '')
+
+        for url in urls:
+            text = read(url)
+            self.assertEqual(text.count('STATUS:TENTATIVE'), 2)
+            self.assertEqual(text.count('TRANSP:TRANSPARENT'), 2)
+            for activity in (first, second):
+                self.assertIn(f'UID:espelho-{activity.pk}@escala', text)
+                self.assertIn(f'SUMMARY:{activity.display_sector} · Necessário definir no site', text)
+                self.assertIn(f'DTEND:{activity.ends_at.astimezone(utc.utc):%Y%m%dT%H%M%SZ}', text)
+            self.assertIn(f'URL:https://testserver/?week={timezone.localdate(start)}&scope=mine', text)
+            self.assertNotIn('/calendario/assinatura/', text)
+            self.assertNotIn('Outra dupla', text)
+        self.assertNotIn('STATUS:TENTATIVE', read(third_url))
+
+        proposal = propose_allocation(self.resident, first.pk, second.pk)
+        for url in urls:
+            self.assertEqual(read(url).count('STATUS:TENTATIVE'), 2)
+        respond_allocation(self.other, proposal.pk, 'accept')
+        for url, mine, theirs in ((urls[0], first, second), (urls[1], second, first)):
+            text = read(url)
+            self.assertNotIn('UID:espelho-', text)
+            self.assertNotIn('Necessário definir no site', text)
+            self.assertIn(f'SUMMARY:{mine.display_sector}\r\n', text)
+            self.assertNotIn(theirs.display_sector, text)
 
     def test_new_link_invalidates_previous_and_revocation_is_idempotent(self):
         first = self.create_subscription()

@@ -1,4 +1,4 @@
-"""Private, revocable subscriptions for a resident's confirmed schedule."""
+"""Private, revocable subscriptions for a resident's schedule."""
 
 from datetime import timezone as utc
 from functools import wraps
@@ -16,8 +16,9 @@ from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 from django.views.decorators.http import require_GET, require_POST, require_safe
 
+from .calendar_data import allocation_choices
 from .identity import operational_residents, resident_for_account
-from .models import CalendarSubscription, ResidentAccess, Shift
+from .models import CalendarSubscription, ResidentAccess, SharedActivity, Shift
 
 
 SESSION_KEY = 'calendar_subscription_link'
@@ -87,7 +88,6 @@ def connections(request):
         'tab': 'calendar_connections', 'resident_user': resident,
         'subscription': subscription, 'subscription_enabled': subscription_enabled,
         'feed_url': feed_url, 'can_connect': can_connect,
-        'confirmed_count': Shift.objects.filter(resident=resident, active=True).count() if resident else 0,
     })
 
 
@@ -146,20 +146,31 @@ def _fold_line(line):
     return '\r\n'.join(lines)
 
 
-def serialize_calendar(shifts):
-    """RFC 5545 text shared by downloads and subscription responses."""
+def serialize_calendar(shifts, *, mirror_options=(), dashboard_url=None):
+    """The subscription may include tentative options alongside confirmed shifts."""
     from .presentation import sector_label
     stamp = timezone.now().astimezone(utc.utc).strftime('%Y%m%dT%H%M%SZ')
     lines = [
         'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Escala//Residencia//PT',
         'CALSCALE:GREGORIAN', 'X-WR-CALNAME:Minha escala',
     ]
-    for shift in shifts:
+
+    def event(activity, uid, summary, extra=()):
         lines.extend([
-            'BEGIN:VEVENT', f'UID:shift-{shift.pk}@escala', f'DTSTAMP:{stamp}',
-            f'DTSTART:{shift.starts_at.astimezone(utc.utc):%Y%m%dT%H%M%SZ}',
-            f'DTEND:{shift.ends_at.astimezone(utc.utc):%Y%m%dT%H%M%SZ}',
-            f'SUMMARY:{_escape_text(sector_label(shift.sector))}', 'END:VEVENT',
+            'BEGIN:VEVENT', f'UID:{uid}@escala', f'DTSTAMP:{stamp}',
+            f'DTSTART:{activity.starts_at.astimezone(utc.utc):%Y%m%dT%H%M%SZ}',
+            f'DTEND:{activity.ends_at.astimezone(utc.utc):%Y%m%dT%H%M%SZ}',
+            f'SUMMARY:{_escape_text(summary)}', *extra, 'END:VEVENT',
+        ])
+
+    for shift in shifts:
+        event(shift, f'shift-{shift.pk}', sector_label(shift.sector))
+    for option in mirror_options:
+        activity = option['activity']
+        url = f"{dashboard_url}?week={option['day']}&scope=mine"
+        event(activity, f'espelho-{activity.pk}', f'{sector_label(activity.sector)} · Necessário definir no site', [
+            'STATUS:TENTATIVE', 'TRANSP:TRANSPARENT', f'URL:{url}',
+            'DESCRIPTION:' + _escape_text(f'Atividade de espelho. Abra sua escala para combinar a divisão com sua dupla.\n{url}'),
         ])
     lines.append('END:VCALENDAR')
     return '\r\n'.join(_fold_line(line) for line in lines) + '\r\n'
@@ -184,6 +195,12 @@ def feed(request, token):
     ):
         return HttpResponse('Assinatura indisponível.', status=404, content_type='text/plain; charset=utf-8')
     shifts = Shift.objects.filter(resident=subscription.resident, active=True).order_by('starts_at', 'pk')
-    response = HttpResponse(serialize_calendar(shifts), content_type='text/calendar; charset=utf-8')
+    shared = SharedActivity.objects.filter(
+        residents=subscription.resident, active=True, allocated_to__isnull=True, starts_at__gt=timezone.now(),
+    ).prefetch_related('residents')
+    dashboard_url = request.build_absolute_uri(reverse('dashboard'))
+    with transaction.atomic():
+        calendar = serialize_calendar(shifts, mirror_options=allocation_choices(shared), dashboard_url=dashboard_url)
+    response = HttpResponse(calendar, content_type='text/calendar; charset=utf-8')
     response['Content-Disposition'] = 'inline; filename="minha-escala.ics"'
     return response

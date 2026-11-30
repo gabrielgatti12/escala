@@ -1,11 +1,10 @@
 {% extends 'base.html' %}
 {% block content %}
-<div class="page-heading"><div><div class="eyebrow">SUA ESCALA NO CELULAR</div><h1>Conectar ao Google Calendário</h1><p class="muted">Assine sua escala por um link privado. As alterações do calendário final serão lidas pelo Google nas próximas atualizações.</p></div><a class="button secondary" href="{% url 'calendar' %}">Voltar ao calendário</a></div>
+<div class="page-heading"><div><div class="eyebrow">SUA ESCALA NO CELULAR</div><h1>Conectar ao Google Calendário</h1><p class="muted">Assine sua escala por um link privado. O Google atualiza a assinatura quando consulta seu link.</p></div><a class="button secondary" href="{% url 'calendar' %}">Voltar ao calendário</a></div>
 {% if can_connect %}
 <section class="panel account-form">
   <div class="panel-heading"><div><span class="eyebrow">SOMENTE A SUA ESCALA</span><h2>Assinatura privada</h2></div><span class="badge {% if subscription_enabled %}teal{% else %}gray{% endif %}">{% if subscription_enabled %}Ativa{% else %}Não conectada{% endif %}</span></div>
-  <p class="muted">O link inclui somente seus plantões com titular definido. Atividades com dois nomes ainda sem divisão e registros sem horário válido ficam disponíveis no painel. Nenhum e-mail dos residentes é incluído.</p>
-  {% if not confirmed_count %}<p class="consent-note">Ainda não há plantões definidos para você. A assinatura ficará vazia até que eles apareçam no calendário final.</p>{% endif %}
+  <p class="muted">A assinatura mostra seus plantões e estágios confirmados. Quando houver uma divisão de espelho a combinar, as opções aparecem com o aviso <strong>Necessário definir no site</strong>. Abra o link do evento para combinar com sua dupla. Após o aceite dos dois, o Google mostrará sua atividade confirmada na próxima atualização.</p>
   {% if feed_url %}
   <label class="field-label" for="calendar-feed-url">Selecione e copie seu link privado<input id="calendar-feed-url" type="text" readonly value="{{ feed_url }}" autocomplete="off" spellcheck="false"></label>
   {% elif subscription_enabled %}

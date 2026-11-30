@@ -40,7 +40,7 @@ O ID é o trecho entre `/d/` e `/edit` no link. `SHEET_IDS` aceita IDs separados
 - Cada fonte é sincronizada em uma transação. Falhas preservam a última importação; o trabalhador periódico registra a falha e tenta novamente no próximo intervalo. A interface mostra a última atualização bem-sucedida.
 - As contas são identificadas por nome normalizado com sufixo de hash. Pessoas homônimas ou mudanças de nome exigem mapeamento administrativo; não use contas compartilhadas.
 
-O calendário semanal mostra plantões definidos, atividades da dupla ainda pendentes e atividades sem horário. O calendário mensal, a exportação ICS e a assinatura privada contêm somente plantões definidos. Férias, feriados ou exceções não geram plantões por inferência. A fonte mensal inclui plantões diurnos de fins de semana e feriados quando a grade informa explicitamente data, horário e residente; células sem horário não viram plantões trocáveis. A semana do espelho da planilha de exemplo é histórica; use os filtros para consultá-la. Para solicitar trocas são necessários plantões futuros.
+O calendário semanal mostra plantões definidos, atividades da dupla ainda pendentes e atividades sem horário. O calendário mensal e a exportação ICS contêm somente plantões definidos. A assinatura privada inclui também as opções futuras de espelho da própria dupla, sinalizadas com “Necessário definir no site” até a divisão ser aceita. Férias, feriados ou exceções não geram plantões por inferência. A fonte mensal inclui plantões diurnos de fins de semana e feriados quando a grade informa explicitamente data, horário e residente; células sem horário não viram plantões trocáveis. A semana do espelho da planilha de exemplo é histórica; use os filtros para consultá-la. Para solicitar trocas são necessários plantões futuros.
 
 ## CSV / Excel tabular alternativo
 
@@ -116,7 +116,7 @@ As correções, validações e próximas melhorias estão em [docs/revisao-funci
 
 ## Calendário, avisos e leitura diária
 
-Em Google Calendário, gere o link privado e adicione-o no Google como Outros calendários → Por URL. A assinatura é somente da própria escala definida e acompanha as alterações nas próximas consultas do Google; não exige habilitar OAuth nem fornecer uma chave pessoal para essa função. Um novo link invalida o anterior, e a revogação impede novas consultas. As assinaturas dependem da conta criadora e do vínculo atual com o residente.
+Em Google Calendário, gere o link privado e adicione-o no Google como Outros calendários → Por URL. A assinatura inclui a própria escala e as opções de espelho a combinar e acompanha as alterações nas próximas consultas do Google; não exige habilitar OAuth nem fornecer uma chave pessoal para essa função. Um novo link invalida o anterior, e a revogação impede novas consultas. As assinaturas dependem da conta criadora e do vínculo atual com o residente.
 
 Avisos reúne alterações reais das importações, com antes/depois de horário e setor, e solicitações recebidas. A primeira importação de uma fonte estabelece a referência sem notificar todo o histórico. Pedidos pendentes válidos recebem lembrete depois de 24 horas; no máximo uma renovação por dia. Os lembretes são internos, sem envio por e-mail.
 

@@ -38,6 +38,7 @@ def roster_groups():
 @admin_only
 @require_GET
 def overview(request):
+    from .write_queue import review_page
     from .monitoring import sync_health
     import os
     try:interval=int(os.environ.get('SYNC_INTERVAL','86400'))
@@ -79,7 +80,9 @@ def overview(request):
         pending_accounts=pending_accounts.filter(Q(account_id__in=ids)|Q(account_id__in=account_ids))
     failed=SheetSource.objects.exclude(error='')
     unknown=SheetsWritePreview.objects.filter(state__in=['unknown','conflict','writing']).select_related('source')
+    writes = review_page(request.user, request.GET.get('previas'))
     return render(request,'operations.html',{
+        'write_queue': writes, 'pending_write_count': writes.paginator.count,
         'tab':'operations','group':group,'people':people_rows,'pending_access':pending_accounts[:100],
         'recent_decisions':recent[:30],'pending':pending[:100],'sync_health':sync_health(interval=interval),'sources':SheetSource.objects.all(),
         'source_filter':source_filter,'source_errors':failed[:30],'write_issues':unknown.order_by('-pk')[:30],

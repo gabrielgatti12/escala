@@ -7,6 +7,9 @@
   {% if tab != 'sources' and tab != 'accounts' %}<div class="heading-actions"><a class="button primary" href="{% url 'bundle_compose' %}">Propor diretamente ao residente</a><button type="button" class="button secondary" data-open-exchange>{% include 'components/icon.html' with name='swap' %}Trocar um plantão</button></div>{% endif %}
 </div>
 {% if user.is_superuser %}
+{% with total=pending_write_count %}{% if total %}
+<p class="notice"><a href="{% url 'operations' %}#previas-pendentes">Conferir {{ total }} troca{{ total|pluralize:"s" }} aceita{{ total|pluralize:"s" }} no Google Sheets</a></p>
+{% endif %}{% endwith %}
 <details class="identity-box" {% if not linked %}open{% endif %}>
   <summary>{% include 'components/icon.html' with name='users' %}<span>Minha conta corresponde a qual residente?</span>{% if linked %}<span class="badge teal">Vinculada</span>{% else %}<span class="badge amber">Configure seu perfil</span>{% endif %}</summary>
   <p class="muted">Vincule sua conta ao seu próprio nome na planilha para visualizar seus plantões e propor trocas. Seu acesso administrativo será mantido.</p>

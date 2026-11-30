@@ -46,6 +46,19 @@ class BundleSheetsPilotTests(TestCase):
 
     def preview(self):return preview_bundle_exchange(self.admin,self.bundle.pk)
 
+    def test_whole_day_bundle_appears_as_one_pending_review_after_acceptance(self):
+        panel = reverse('operations')
+        self.assertEqual(self.client.get(panel).context['write_queue'].paginator.count, 0)
+        self.accept()
+        response = self.client.get(panel)
+        self.assertEqual(response.context['write_queue'].paginator.count, 1)
+        self.assertContains(response, reverse('sheets_write_bundle_preview', args=[self.bundle.pk]))
+        self.assertEqual(self.google.calls, [])
+        preview = self.preview()
+        self.assertContains(self.client.get(panel), reverse('sheets_write_review', args=[preview.pk]))
+        self.assertEqual(apply_preview(self.admin, preview.pk).state, 'done')
+        self.assertEqual(self.client.get(panel).context['write_queue'].paginator.count, 0)
+
     def test_two_for_one_preview_requires_both_acceptances_and_never_writes(self):
         with self.assertRaisesMessage(EditorError,'aceita pelos dois'):self.preview()
         self.assertEqual(self.google.calls,[])

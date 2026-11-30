@@ -27,7 +27,16 @@ def context(request):
         return {}
     from .identity import resident_for_account
     resident=resident_for_account(request.user)
+    from functools import cache
+    from .write_queue import pending_writes
+    from django.utils import timezone
+
+    @cache
+    def pending_write_count():
+        return pending_writes(timezone.now()).count() if request.user.is_superuser else 0
+
     return {
+        'pending_write_count': pending_write_count,
         'live_revision':lambda:data_revision(resident),
         'notifications_unread_count':lambda:Notification.objects.filter(resident=resident,read_at__isnull=True).count(),
     }

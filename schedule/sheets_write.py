@@ -18,6 +18,7 @@ from .models import Exchange, SheetSource, SheetsEditorConnection, SheetsWritePi
 from .source_metadata import ADMINISTRATIVE_FONT
 from .sheets import HOURS, digest, parse_shift_hours
 
+PREVIEW_LIFETIME = timedelta(minutes=10)
 TAB = 'Espelho Semanal'
 API = 'https://sheets.googleapis.com/v4/spreadsheets/'
 BLUE_COLOR = {'red':0,'green':0,'blue':1}
@@ -400,7 +401,7 @@ def apply_preview(account,pk):
     if not is_account_enabled(account) or not account.is_superuser:raise EditorError('Somente o administrador pode gravar esta troca.')
     with transaction.atomic():
         preview=SheetsWritePreview.objects.select_for_update().get(pk=pk,account=account)
-        if preview.state!='preview' or timezone.now()-preview.created_at>timedelta(minutes=10):raise EditorError('Esta prévia já foi utilizada ou expirou. Prepare outra conferência.')
+        if preview.state!='preview' or timezone.now()-preview.created_at>PREVIEW_LIFETIME:raise EditorError('Esta prévia já foi utilizada ou expirou. Prepare outra conferência.')
         target={'bundle_id':preview.bundle_id} if preview.bundle_id else {'exchange_id':preview.exchange_id}
         busy=SheetsWritePreview.objects.filter(**target,state='writing')
         cutoff=timezone.now()-timedelta(minutes=10)

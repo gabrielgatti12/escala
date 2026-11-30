@@ -102,6 +102,53 @@ class WeeklyWritePilotTests(TestCase):
 
     def preview(self):return preview_exchange(self.admin,self.exchange.pk)
 
+    def test_admin_queue_opens_accepted_exchange_without_source_or_date_and_reuses_preview(self):
+        panel = reverse('operations')
+        prepare = reverse('sheets_write_preview', args=[self.exchange.pk])
+        response = self.client.get(panel)
+        self.assertContains(response, prepare)
+        self.assertContains(response, 'Prévias pendentes')
+        self.assertEqual(response.context['write_queue'].paginator.count, 1)
+        self.assertEqual(self.google.calls, [])
+        self.assertEqual(SheetsWritePreview.objects.count(), 0)
+
+        response = self.client.post(prepare)
+        preview = SheetsWritePreview.objects.get()
+        review = reverse('sheets_write_review', args=[preview.pk])
+        self.assertRedirects(response, review)
+        self.assertContains(self.client.get(panel), review)
+        self.assertEqual(self.google.calls[-1][0], 'GET')
+        self.client.force_login(self.other_admin)
+        self.assertNotContains(self.client.get(panel), review)
+        self.assertContains(self.client.get(panel), prepare)
+
+        self.client.force_login(self.admin)
+        SheetsWritePreview.objects.filter(pk=preview.pk).update(created_at=timezone.now()-timedelta(minutes=11))
+        self.assertContains(self.client.get(panel), 'Preparar nova prévia')
+        self.client.post(prepare)
+        latest = SheetsWritePreview.objects.latest('pk')
+        self.assertFalse(any(call[0]=='POST' for call in self.google.calls))
+        self.client.post(reverse('sheets_write_apply', args=[latest.pk]), {'confirm':'yes'})
+        self.assertEqual(self.client.get(panel).context['write_queue'].paginator.count, 0)
+
+    def test_queue_skips_unaccepted_past_cross_file_and_non_admin(self):
+        self.client.force_login(self.a)
+        self.assertNotContains(self.client.get('/'), 'Prévias pendentes')
+        self.client.force_login(self.admin)
+        panel = reverse('operations')
+        self.exchange.status = 'pending'
+        self.exchange.save()
+        self.assertEqual(self.client.get(panel).context['write_queue'].paginator.count, 0)
+        self.exchange.status = 'accepted'
+        self.exchange.save()
+        self.requested.source = 'different-file'
+        self.requested.save()
+        self.assertEqual(self.client.get(panel).context['write_queue'].paginator.count, 0)
+        self.requested.source = self.source.spreadsheet_id
+        self.requested.starts_at = timezone.now()-timedelta(minutes=1)
+        self.requested.save()
+        self.assertEqual(self.client.get(panel).context['write_queue'].paginator.count, 0)
+
     def test_write_and_undo_preserve_administrative_name(self):
         from .sheets_reconciliation import reconcile_confirmed_writes
         orange = {'red':247/255,'green':152/255,'blue':29/255}

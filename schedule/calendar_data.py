@@ -28,16 +28,26 @@ def allocation_choices(activities):
             continue
         pair = ','.join(str(pk) for pk in sorted(person.pk for person in people))
         day = timezone.localdate(activity.starts_at).isoformat()
-        groups[pair, day].append({
+        groups[pair, day, activity.source, activity.source_tab].append({
             'activity': activity, 'pair': pair, 'day': day,
             'start': activity.starts_at.isoformat(), 'end': activity.ends_at.isoformat(),
         })
+    from .rotation_links import linked_rows, overlapping
     choices = []
     for group in groups.values():
-        for option in group:
-            activity = option['activity']
-            if any(other['activity'].pk != activity.pk and
-                   activity.starts_at < other['activity'].ends_at and
-                   other['activity'].starts_at < activity.ends_at for other in group):
+        links, blocked = linked_rows([option['activity'] for option in group])
+        reserved = blocked | {a.pk for a in links.values()}
+        roots = [option for option in group if option['activity'].pk not in reserved]
+        for option in roots:
+            row = option['activity']
+            option['follow_up'] = links.get(row.pk)
+            lane = [row] + ([links[row.pk]] if row.pk in links else [])
+            partners = []
+            for other in roots:
+                target = other['activity']
+                if row.pk != target.pk and overlapping(lane, [target] + ([links[target.pk]] if target.pk in links else [])):
+                    partners.append(str(target.pk))
+            if partners:
+                option['partners'] = partners
                 choices.append(option)
     return sorted(choices, key=lambda option: (option['activity'].starts_at, option['activity'].pk))

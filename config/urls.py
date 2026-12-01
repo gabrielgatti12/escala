@@ -50,6 +50,7 @@ urlpatterns = [
     path('calendario/',views.calendar_view,name='calendar'),
     path('calendario.ics',views.calendar_ics,name='calendar_ics'),
     path('divisoes/criar/',views.allocation_propose,name='allocation_propose'),
+    path('divisoes/<int:pk>/complementar/',views.allocation_supplement,name='allocation_supplement'),
     path('divisoes/<int:pk>/<str:action>/',views.allocation_respond,name='allocation_respond'),
     path('plantoes/<int:pk>/interesse/',views.toggle_interest,name='interest'),
     path('admin/', admin.site.urls),

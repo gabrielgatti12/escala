@@ -74,12 +74,12 @@ def dashboard(request,account_form=None):
             days.append({'date':day,'shifts':shifts,'shared':unassigned,'incomplete':no_time,'today':day==today,'weekend':offset>4,'count':len(shifts)+len(unassigned)+len(no_time)})
     residents=operational_residents().filter(is_active=True).order_by('first_name','username') if tab=='week' or request.user.is_superuser else []
     exchanges=Exchange.objects.filter(Q(proposer=person)|Q(recipient=person)).select_related('offered','requested','proposer','recipient')
-    allocations=Allocation.objects.filter(Q(proposer=person)|Q(recipient=person)).select_related('mine','theirs','proposer','recipient').order_by('-created_at')
+    allocations=Allocation.objects.filter(Q(proposer=person)|Q(recipient=person)).select_related('mine','theirs','proposer','recipient','mine_follow_up','theirs_follow_up').order_by('-created_at')
     from .models import BundleExchange
     bundles=BundleExchange.objects.filter(Q(proposer=person)|Q(recipient=person)).select_related('proposer','recipient')
     pending_bundles=bundles.filter(status='pending').exclude(items__shift__starts_at__lte=now).exclude(items__shift__active=False)
     pending_exchanges=exchanges.filter(status='pending',offered__starts_at__gt=now,requested__starts_at__gt=now)
-    pending_allocations=allocations.filter(status='pending',mine__starts_at__gt=now,theirs__starts_at__gt=now)
+    pending_allocations=allocations.filter(Q(parent__isnull=False) | Q(mine__starts_at__gt=now,theirs__starts_at__gt=now),status='pending')
     exchange_counts=pending_exchanges.aggregate(total=Count('pk'),received=Count('pk',filter=Q(recipient=person)),sent=Count('pk',filter=Q(proposer=person)))
     allocation_counts=pending_allocations.aggregate(total=Count('pk'),received=Count('pk',filter=Q(recipient=person)),sent=Count('pk',filter=Q(proposer=person)))
     bundle_counts=pending_bundles.aggregate(total=Count('pk'),received=Count('pk',filter=Q(recipient=person)),sent=Count('pk',filter=Q(proposer=person)))
@@ -112,6 +112,10 @@ def dashboard(request,account_form=None):
             displayed_bundles=pending_bundles.filter(**{role:person})
             displayed_exchanges=pending_exchanges.filter(**{role:person})
             displayed_allocations=pending_allocations.filter(**{role:person})
+    displayed_allocations = list(displayed_allocations[:100])
+    if tab == 'requests' and box == 'history':
+        from .rotation_links import show_available_supplements
+        show_available_supplements(displayed_allocations, person)
     access_accounts=[];direct_accounts=[]
     sync_health_status=None
     if tab=='sources':
@@ -177,11 +181,30 @@ def toggle_interest(request, pk):
 def allocation_propose(request):
     from .services import propose_allocation
     try:
-        propose_allocation(resident_for_account(request.user),int(request.POST.get('mine','')),int(request.POST.get('theirs','')))
+        propose_allocation(resident_for_account(request.user),int(request.POST.get('mine','')),int(request.POST.get('theirs','')),
+            mine_follow_up_id=int(request.POST.get('mine_follow_up') or 0) or None,
+            theirs_follow_up_id=int(request.POST.get('theirs_follow_up') or 0) or None)
         messages.success(request,'Divisão proposta. Aguarde o aceite do colega para atualizar o calendário.')
     except (ValidationError,ValueError) as error:
         messages.error(request,'; '.join(error.messages) if isinstance(error,ValidationError) else 'Escolha duas atividades válidas.')
     return redirect('/?tab=requests&box=sent')
+
+@login_required
+@require_POST
+def allocation_supplement(request, pk):
+    from .models import Allocation
+    from .services import propose_supplement
+    person = resident_for_account(request.user)
+    get_object_or_404(Allocation.objects.filter(Q(proposer=person) | Q(recipient=person)), pk=pk)
+    try:
+        propose_supplement(person, pk, int(request.POST.get('mine_follow_up') or 0) or None,
+                           int(request.POST.get('theirs_follow_up') or 0) or None)
+    except (ValueError, ValidationError) as error:
+        messages.error(request, '; '.join(error.messages) if isinstance(error, ValidationError) else 'Confira o setor da tarde.')
+        return redirect('/?tab=requests&box=history')
+    messages.success(request, 'Complemento enviado ao colega para aceite.')
+    return redirect('/?tab=requests&box=sent')
+
 
 @login_required
 @require_POST

@@ -116,12 +116,29 @@ class Allocation(models.Model):
     recipient = models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.PROTECT,related_name='allocation_inbox')
     mine = models.ForeignKey(SharedActivity,on_delete=models.PROTECT,related_name='mine_proposals')
     theirs = models.ForeignKey(SharedActivity,on_delete=models.PROTECT,related_name='their_proposals')
+    mine_follow_up = models.ForeignKey(SharedActivity, null=True, blank=True, on_delete=models.PROTECT, related_name='+')
+    theirs_follow_up = models.ForeignKey(SharedActivity, null=True, blank=True, on_delete=models.PROTECT, related_name='+')
+    parent = models.ForeignKey('self', null=True, blank=True, on_delete=models.PROTECT, related_name='supplements')
+
+    @property
+    def extra_rows(self):
+        rows = []
+        if self.mine_follow_up_id:
+            rows.append((self.mine_follow_up, self.proposer))
+        if self.theirs_follow_up_id:
+            rows.append((self.theirs_follow_up, self.recipient))
+        return rows
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['parent'], condition=models.Q(status__in=['pending', 'accepted']),
+                                              name='one_open_allocation_supplement')]
+
     status = models.CharField(max_length=12,choices=[choice for choice in Exchange._meta.get_field('status').choices if choice[0]!='reverted'],default='pending')
     created_at = models.DateTimeField(auto_now_add=True)
     resolved_at = models.DateTimeField(null=True,blank=True)
     @property
     def is_expired(self):
-        return self.status=='pending' and min(self.mine.starts_at,self.theirs.starts_at)<=timezone.now()
+        return not self.parent_id and self.status=='pending' and min(self.mine.starts_at,self.theirs.starts_at)<=timezone.now()
 
 class ResidentAccess(models.Model):
     account = models.OneToOneField(settings.AUTH_USER_MODEL,on_delete=models.CASCADE,related_name='resident_access')

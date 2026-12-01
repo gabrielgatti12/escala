@@ -94,7 +94,7 @@ from .models import Allocation, SharedActivity
 def expire_pending_requests(now=None):
     now=now or timezone.now()
     exchanges=Exchange.objects.filter(status='pending').filter(Q(offered__starts_at__lte=now)|Q(requested__starts_at__lte=now))
-    allocations=Allocation.objects.filter(status='pending').filter(Q(mine__starts_at__lte=now)|Q(theirs__starts_at__lte=now))
+    allocations=Allocation.objects.filter(status='pending',parent__isnull=True).filter(Q(mine__starts_at__lte=now)|Q(theirs__starts_at__lte=now))
     # Avoid acquiring a SQLite write lock on every cycle when nothing expired.
     from .bundle_integrations import expire_pending_bundles
     bundle_count=expire_pending_bundles(now=now)
@@ -111,7 +111,10 @@ def validate_allocation(user,mine,theirs,now=None):
     if mine.pk==theirs.pk or timezone.localdate(mine.starts_at)!=timezone.localdate(theirs.starts_at):
         raise ValidationError('Escolha duas atividades distintas do mesmo dia.')
     if mine.starts_at>=theirs.ends_at or theirs.starts_at>=mine.ends_at:
-        raise ValidationError('Atividades em sequência devem ser cumpridas nos respectivos horários e não podem ser divididas entre os residentes.')
+        from .rotation_links import continuations, overlapping
+        left, right = continuations(mine, theirs)
+        if not overlapping([a for a in (mine, left) if a], [a for a in (theirs, right) if a]):
+            raise ValidationError('Atividades em sequência devem ser cumpridas nos respectivos horários e não podem ser divididas entre os residentes.')
     participants=set(mine.residents.values_list('pk',flat=True))
     other_participants=set(theirs.residents.values_list('pk',flat=True))
     _require_active_resident_ids(user.pk,*participants,*other_participants)
@@ -126,7 +129,7 @@ def validate_allocation(user,mine,theirs,now=None):
     return recipient_id
 
 @transaction.atomic
-def propose_allocation(user,mine_id,theirs_id):
+def propose_allocation(user,mine_id,theirs_id, *, mine_follow_up_id=None, theirs_follow_up_id=None):
     activities={a.pk:a for a in SharedActivity.objects.select_for_update().filter(pk__in=[mine_id,theirs_id]).order_by('pk')}
     if mine_id not in activities or theirs_id not in activities:
         raise ValidationError('Atividade não encontrada.')
@@ -134,10 +137,34 @@ def propose_allocation(user,mine_id,theirs_id):
     recipient_id=validate_allocation(user,mine,theirs)
     if Allocation.objects.filter(mine=mine,theirs=theirs,proposer=user,status='pending').exists():
         raise ValidationError('Esta proposta já está pendente.')
-    allocation=Allocation.objects.create(mine=mine,theirs=theirs,proposer=user,recipient_id=recipient_id)
+    from .rotation_links import validate_continuation
+    allocation=Allocation(mine=mine,theirs=theirs,proposer=user,recipient_id=recipient_id, mine_follow_up_id=mine_follow_up_id, theirs_follow_up_id=theirs_follow_up_id)
+    validate_continuation(allocation)
+    allocation.save()
     from .reminders import notify_request_created
     notify_request_created(allocation)
     return allocation
+
+@transaction.atomic
+def propose_supplement(user, pk, mine_follow_up_id, theirs_follow_up_id):
+    from .rotation_links import validate_continuation
+    from .reminders import notify_request_created
+    parent = Allocation.objects.select_for_update().get(pk=pk)
+    _require_active_resident_ids(user.pk, parent.proposer_id, parent.recipient_id)
+    if (user.pk not in (parent.proposer_id, parent.recipient_id) or parent.status != 'accepted'
+            or parent.extra_rows or parent.parent_id or not (mine_follow_up_id or theirs_follow_up_id)
+            or parent.supplements.filter(status__in=['accepted', 'pending']).exists()):
+        raise ValidationError('Esta divisão não está disponível para complementar.')
+    mine, theirs, other = parent.mine, parent.theirs, parent.recipient
+    if user.pk == parent.recipient_id:
+        mine, theirs, other = theirs, mine, parent.proposer
+        mine_follow_up_id, theirs_follow_up_id = theirs_follow_up_id, mine_follow_up_id
+    proposal = Allocation(parent=parent, mine=mine, theirs=theirs, proposer=user, recipient=other, mine_follow_up_id=mine_follow_up_id, theirs_follow_up_id=theirs_follow_up_id)
+    validate_continuation(proposal)
+    proposal.save()
+    notify_request_created(proposal)
+    return proposal
+
 
 @transaction.atomic
 def respond_allocation(user,pk,action):
@@ -148,18 +175,30 @@ def respond_allocation(user,pk,action):
         allocation.status='cancelled'
     elif action in ['accept','reject'] and allocation.recipient_id==user.pk:
         if action=='accept':
-            activities={a.pk:a for a in SharedActivity.objects.select_for_update().filter(pk__in=[allocation.mine_id,allocation.theirs_id]).order_by('pk')}
-            mine,theirs=activities[allocation.mine_id],activities[allocation.theirs_id]
-            recipient_id=validate_allocation(allocation.proposer,mine,theirs)
-            if recipient_id!=allocation.recipient_id:
-                raise ValidationError('A dupla destas atividades mudou. Crie uma nova proposta de divisão.')
-            for activity,owner_id in [(mine,allocation.proposer_id),(theirs,allocation.recipient_id)]:
+            from .rotation_links import assignments, validate_continuation
+            ids = [allocation.mine_id, allocation.theirs_id]
+            ids.extend(a for a in (allocation.mine_follow_up_id, allocation.theirs_follow_up_id) if a)
+            activities = SharedActivity.objects.select_for_update().in_bulk(ids)
+            allocation.mine, allocation.theirs = activities[allocation.mine_id], activities[allocation.theirs_id]
+            for field in ('mine_follow_up', 'theirs_follow_up'):
+                activity_id = getattr(allocation, field + '_id')
+                if activity_id:
+                    setattr(allocation, field, activities[activity_id])
+            if not allocation.parent_id:
+                recipient_id = validate_allocation(allocation.proposer, allocation.mine, allocation.theirs)
+                if recipient_id != allocation.recipient_id:
+                    raise ValidationError('A dupla destas atividades mudou. Crie uma nova proposta de divisão.')
+            validate_continuation(allocation)
+            rows = assignments(allocation)
+            for activity, owner in rows:
+                owner_id = owner.pk
                 if Shift.objects.filter(active=True,resident_id=owner_id,starts_at__lt=activity.ends_at,ends_at__gt=activity.starts_at).exists():
                     raise ValidationError('A divisão causaria conflito com um plantão já confirmado.')
                 activity.allocated_to_id=owner_id
                 activity.save(update_fields=['allocated_to'])
                 Shift.objects.create(external_id=f'allocation:{allocation.pk}:{activity.pk}',resident_id=owner_id,starts_at=activity.starts_at,ends_at=activity.ends_at,sector=activity.sector,source_background=activity.source_background,source_foreground=activity.source_foreground,notes=activity.notes)
-            Allocation.objects.filter(status='pending').exclude(pk=pk).filter(Q(mine_id__in=activities)|Q(theirs_id__in=activities)).update(status='cancelled',resolved_at=timezone.now())
+            assigned = [a.pk for a, _ in rows]
+            Allocation.objects.filter(status='pending').exclude(pk=pk).filter(Q(mine_id__in=assigned)|Q(theirs_id__in=assigned)|Q(mine_follow_up_id__in=assigned)|Q(theirs_follow_up_id__in=assigned)).update(status='cancelled',resolved_at=timezone.now())
         allocation.status='accepted' if action=='accept' else 'rejected'
     else: raise ValidationError('Você não pode realizar esta ação.')
     allocation.resolved_at=timezone.now()

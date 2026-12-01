@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from .models import Allocation, Exchange, Notification, Shift
@@ -35,11 +36,11 @@ def _is_pending_valid(proposal, now):
         elif isinstance(proposal, Exchange):
             validate_pair(proposal.offered, proposal.requested, proposal.proposer, proposal.recipient, now=now)
         else:
-            recipient_id = validate_allocation(proposal.proposer, proposal.mine, proposal.theirs, now=now)
-            if recipient_id != proposal.recipient_id:
-                return False
-            for activity, owner_id in [(proposal.mine, proposal.proposer_id), (proposal.theirs, proposal.recipient_id)]:
-                if Shift.objects.filter(active=True, resident_id=owner_id, starts_at__lt=activity.ends_at, ends_at__gt=activity.starts_at).exists():
+            from .rotation_links import validate_continuation
+            validate_continuation(proposal)
+            if not proposal.parent_id:
+                recipient_id = validate_allocation(proposal.proposer, proposal.mine, proposal.theirs, now=now)
+                if recipient_id != proposal.recipient_id:
                     return False
     except ValidationError:
         return False
@@ -71,6 +72,10 @@ def _message(proposal):
             f'por {timezone.localtime(requested.starts_at):%d/%m/%Y %H:%M} · {requested.sector}. '
             'Confira a proposta para aceitar ou recusar.'
         )
+    if proposal.extra_rows:
+        extra = ', '.join(f'{owner.get_full_name() or owner.username} em {row.display_sector}' for row, owner in proposal.extra_rows)
+        return (f'{proposer} enviou uma proposta para {timezone.localdate(proposal.mine.starts_at):%d/%m}. '
+                f'Continuação das atividades: {extra}. Confira os horários antes de aceitar.')
     return (
         f'{proposer} propôs dividir as atividades de '
         f'{timezone.localtime(proposal.mine.starts_at):%d/%m/%Y}: '
@@ -147,7 +152,7 @@ def refresh_request_notifications(now=None):
     counts = {'requests': 0, 'reminders': 0, 'closed': 0}
     valid_keys = set()
     exchanges = Exchange.objects.filter(status='pending', offered__starts_at__gt=now, requested__starts_at__gt=now).select_related('proposer', 'recipient', 'offered', 'requested')
-    allocations = Allocation.objects.filter(status='pending', mine__starts_at__gt=now, theirs__starts_at__gt=now).select_related('proposer', 'recipient', 'mine', 'theirs').prefetch_related('mine__residents', 'theirs__residents')
+    allocations = Allocation.objects.filter(Q(parent__isnull=False) | Q(mine__starts_at__gt=now, theirs__starts_at__gt=now), status='pending').select_related('proposer', 'recipient', 'mine', 'theirs').prefetch_related('mine__residents', 'theirs__residents')
     from .models import BundleExchange
     bundles=BundleExchange.objects.filter(status='pending').select_related('proposer','recipient').prefetch_related('items__shift')
     for proposals in [exchanges, allocations, bundles]:

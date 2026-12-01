@@ -13,6 +13,7 @@ from openpyxl.utils.cell import range_boundaries, get_column_letter
 from openpyxl.utils.datetime import from_excel
 
 from .google_editor import EditorError, authorized_session
+from .rotation_links import assignments, continuations
 from .identity import is_account_enabled
 from .models import Allocation, Exchange, SheetSource, SheetsEditorConnection, SheetsWritePilot, SheetsWritePreview
 from .source_metadata import ADMINISTRATIVE_FONT
@@ -345,8 +346,15 @@ def _eligible_allocation(decision, account):
     if (not decision.resolved_at or len(pair) != 2 or mine.pk == theirs.pk
             or not decision.proposer.is_active or not decision.recipient.is_active):
         raise EditorError('Confira os dois participantes e o aceite registrado para a divisão.')
-    for activity, owner in [(mine, decision.proposer), (theirs, decision.recipient)]:
-        if (not activity.active or activity.source_tab != TAB or activity.allocated_to_id != owner.pk
+    if decision.extra_rows:
+        try:
+            expected = continuations(mine, theirs)
+        except ValidationError as error:
+            raise EditorError('As setas da divisão mudaram. Confira a escala antes de gravar.') from error
+        if tuple(a.pk if a else None for a in expected) != (decision.mine_follow_up_id, decision.theirs_follow_up_id):
+            raise EditorError('As setas da divisão mudaram. Confira a escala antes de gravar.')
+    for activity, owner in assignments(decision):
+        if (not activity.active or activity.source != source.spreadsheet_id or activity.source_tab != TAB or activity.allocated_to_id != owner.pk
                 or set(activity.residents.values_list('pk', flat=True)) != pair):
             raise EditorError('A dupla ou o responsável pela atividade mudou desde o aceite.')
         shift = Shift.objects.filter(external_id=f'allocation:{decision.pk}:{activity.pk}', resident=owner,
@@ -362,15 +370,27 @@ def _eligible_allocation(decision, account):
 
 def _allocation_plan(decision, session, source, connection):
     sheet, cells = _read_book(session, source)
-    _read_name_formats(session, source, sheet, cells, [decision.mine.source_cell, decision.theirs.source_cell])
+    agreed = [(decision.mine, decision.proposer), (decision.theirs, decision.recipient)] + decision.extra_rows
+    _read_name_formats(session, source, sheet, cells, [a.source_cell for a, _ in agreed])
+    if decision.extra_rows:
+        for activity, owner in agreed:
+            _, occupied = _weekly_cells(sheet, cells, activity, division=True)
+            col, row, _, _ = range_boundaries(activity.source_cell)
+            if str(_value(cells, row, col + 5) or '').strip() != activity.notes.strip():
+                raise EditorError('A observação da sequência mudou na planilha. Sincronize e confira a divisão.')
+            if decision.parent_id and activity in (decision.mine, decision.theirs):
+                partner = decision.recipient if owner.pk == decision.proposer_id else decision.proposer
+                if (sum(_matches(cell['name'], owner) for cell in occupied) != 1
+                        or not all(_matches(cell['name'], owner) or _matches(cell['name'], partner) for cell in occupied)):
+                    raise EditorError('Os nomes da divisão original mudaram na planilha. Confira antes de completar.')
     sheet_id = sheet['properties']['sheetId']
     plan = {'spreadsheet_id': source.spreadsheet_id, 'sheet_id': sheet_id, 'decision_type': 'allocation',
             'allocation': decision.pk, 'connection': connection.connected_at.isoformat(), 'email': connection.email,
             'summary': [], 'cells': [], 'app_state': _app_state(decision)}
     states = set()
     used = set()
-    for activity, owner, partner in [(decision.mine, decision.proposer, decision.recipient),
-                                     (decision.theirs, decision.recipient, decision.proposer)]:
+    for activity, owner in assignments(decision):
+        partner = decision.recipient if owner.pk == decision.proposer_id else decision.proposer
         day, occupied = _weekly_cells(sheet, cells, activity, division=True)
         keep = [c for c in occupied if _matches(c['name'], owner)]
         clear = [c for c in occupied if _matches(c['name'], partner)]
@@ -397,7 +417,7 @@ def _app_state(exchange):
     if isinstance(exchange, Allocation):
         return [{'id': a.pk, 'owner': a.allocated_to_id, 'source': a.source, 'cell': a.source_cell,
                  'start': a.starts_at.isoformat(), 'end': a.ends_at.isoformat(), 'sector': a.sector}
-                for a in (exchange.mine, exchange.theirs)]
+                for a, _ in assignments(exchange)]
     rows=[{'id':shift.pk,'owner':shift.resident_id,'original_owner':old_owner.pk,'side':side,
            'source':shift.source,'tab':shift.source_tab,'cell':shift.source_cell,
            'start':shift.starts_at.isoformat(),'end':shift.ends_at.isoformat(),'sector':shift.sector}

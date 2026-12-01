@@ -183,10 +183,12 @@ def sync_workbook(book, source):
         if (restored.source_snapshot or {}).get('google_revert_export_pending'):
             pending_reverted_cells[restored.source_cell].append(restored)
     allocated_metadata=defaultdict(list)
-    for allocation_id,mine_id,theirs_id in Allocation.objects.filter(status='accepted').filter(
+    for allocation_id,mine_id,theirs_id,mine_follow_up_id,theirs_follow_up_id,parent_id in Allocation.objects.filter(status='accepted').filter(
         Q(mine__source=source)|Q(theirs__source=source)
-    ).values_list('pk','mine_id','theirs_id'):
-        for activity_id in [mine_id,theirs_id]:
+    ).values_list('pk','mine_id','theirs_id','mine_follow_up_id','theirs_follow_up_id','parent_id'):
+        ids = [] if parent_id else [mine_id, theirs_id]
+        ids.extend(a for a in (mine_follow_up_id, theirs_follow_up_id) if a)
+        for activity_id in ids:
             allocated_metadata[activity_id].append(f'allocation:{allocation_id}:{activity_id}')
     seen=[]; shared_seen=[]; incomplete_seen=[]; rest_count=0; occurrences={}; preserved=0; conflict_ids=set()
     assigned_slots = defaultdict(list)
@@ -374,7 +376,7 @@ def sync_workbook(book, source):
         raise SheetFormatError('Nenhum horário reconhecido; sincronização cancelada para preservar os dados.')
     removed_shared=list(SharedActivity.objects.filter(source=source,allocated_to__isnull=True).exclude(external_id__in=shared_seen).values_list('pk',flat=True))
     SharedActivity.objects.filter(pk__in=removed_shared).update(active=False)
-    Allocation.objects.filter(status='pending').filter(Q(mine_id__in=removed_shared)|Q(theirs_id__in=removed_shared)).update(status='cancelled',resolved_at=timezone.now())
+    Allocation.objects.filter(status='pending').filter(Q(mine_id__in=removed_shared)|Q(theirs_id__in=removed_shared)|Q(mine_follow_up_id__in=removed_shared)|Q(theirs_follow_up_id__in=removed_shared)).update(status='cancelled',resolved_at=timezone.now())
     assigned_obsolete=SharedActivity.objects.filter(source=source,active=True,allocated_to__isnull=False).exclude(external_id__in=shared_seen).count()
     obsolete=Shift.objects.filter(source=source).exclude(external_id__in=seen)
     protected=list(Exchange.objects.filter(status='accepted').values_list('offered_id','requested_id'))

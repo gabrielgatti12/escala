@@ -42,7 +42,7 @@ def review_page(account, page_number):
         if kind == 'exchange':
             decisions = decisions.select_related('offered', 'requested')
         elif kind == 'allocation':
-            decisions = decisions.select_related('mine', 'theirs')
+            decisions = decisions.select_related('mine', 'theirs', 'mine_follow_up', 'theirs_follow_up')
         else:
             decisions = decisions.prefetch_related('items__shift')
         items = decisions.in_bulk(ids)

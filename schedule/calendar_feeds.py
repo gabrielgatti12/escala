@@ -165,9 +165,13 @@ def serialize_calendar(shifts, *, mirror_options=(), dashboard_url=None):
 
     for shift in shifts:
         event(shift, f'shift-{shift.pk}', sector_label(shift.sector))
+    possible = {}
     for option in mirror_options:
-        activity = option['activity']
-        url = f"{dashboard_url}?week={option['day']}&scope=mine"
+        for activity in (option['activity'], option.get('follow_up')):
+            if activity:
+                possible[activity.pk] = (activity, option['day'])
+    for activity, day in possible.values():
+        url = f"{dashboard_url}?week={day}&scope=mine"
         event(activity, f'espelho-{activity.pk}', f'{sector_label(activity.sector)} · Necessário definir no site', [
             'STATUS:TENTATIVE', 'TRANSP:TRANSPARENT', f'URL:{url}',
             'DESCRIPTION:' + _escape_text(f'Atividade de espelho. Abra sua escala para combinar a divisão com sua dupla.\n{url}'),

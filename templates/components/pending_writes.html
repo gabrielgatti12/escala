@@ -8,8 +8,10 @@
       {% if row.kind == 'exchange' %}
         <p>{{ row.decision.offered.starts_at|date:'d/m H:i' }} · {{ row.decision.offered.display_sector }} ↔ {{ row.decision.requested.starts_at|date:'d/m H:i' }} · {{ row.decision.requested.display_sector }}</p>
       {% elif row.kind == 'allocation' %}
+        {% if row.decision.parent_id %}<p>Complemento da divisão #{{ row.decision.parent_id }}</p>{% else %}
         <p>{{ row.decision.mine.starts_at|date:'d/m H:i' }} · {{ row.decision.mine.display_sector }} → {{ row.decision.proposer.get_full_name|default:row.decision.proposer.username }}</p>
         <p>{{ row.decision.theirs.starts_at|date:'d/m H:i' }} · {{ row.decision.theirs.display_sector }} → {{ row.decision.recipient.get_full_name|default:row.decision.recipient.username }}</p>
+        {% endif %}{% for activity, owner in row.decision.extra_rows %}<p>{{ activity.starts_at|date:'d/m H:i' }} · {{ activity.display_sector }} → {{ owner.get_full_name|default:owner.username }}</p>{% endfor %}
       {% else %}
         <details><summary>Ver atividades da troca</summary>{% for item in row.decision.items.all %}<p>{{ item.shift.starts_at|date:'d/m H:i' }} · {{ item.shift.display_sector }}</p>{% endfor %}</details>
       {% endif %}

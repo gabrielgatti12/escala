@@ -56,3 +56,9 @@ Substituições são apresentadas como **Trocado X por Y**, inclusive em avisos 
 ## Validação local
 
 **508 testes passaram**, incluindo autorização/CSRF, cadastro com senha aguardando aprovação, recusa, expiração, preservação de senhas existentes, suspensão e recuperação auditadas, todos os tipos de plantão, duas abas no mesmo lote, azul #0000ff, mudanças após a prévia e reversões com exportação atrasada. Chromium validou solicitação → aprovação R1 → login e a gravação mensal simulada, em desktop e celular. Não foram feitas gravações Google reais nem implantação na Oracle durante esses testes.
+
+### Divisões com setas no Espelho Semanal
+
+A migração 0025 permite que cada lado da divisão inclua a atividade seguinte indicada na observação. O sistema procura uma correspondência de setor e horário para a mesma dupla, data e aba. A proposta mostra os horários dos dois residentes antes do aceite. O administrador confere todas as linhas da divisão na prévia.
+
+Para completar uma divisão que a dupla já aceitou, um dos residentes abre **Solicitações → Histórico → Propor complemento da divisão** e confere os horários indicados. O colega aceita em **Recebidas**. O complemento aparece em **Prévias pendentes** para o administrador gravar as células adicionais.

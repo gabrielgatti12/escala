@@ -202,6 +202,10 @@
     updateExchangeState();
   });
   function updateAllocationSubmit() {
+    if (mine && theirs) {
+      document.getElementById('allocation-mine-follow-up').value = selectedShift(mine)?.dataset.followUp || '';
+      document.getElementById('allocation-theirs-follow-up').value = selectedShift(theirs)?.dataset.followUp || '';
+    }
     if (mine && theirs) document.getElementById('allocation-submit').disabled = !mine.value || !theirs.value || theirs.disabled;
   }
   function filterActivities() {
@@ -210,7 +214,7 @@
     const available = [];
     for (const option of theirs.options) {
       if (!option.value) continue;
-      const matches = !!mine.value && option.value !== mine.value && option.dataset.pair === choice.dataset.pair && option.dataset.day === allocationDay.value && option.dataset.day === choice.dataset.day && Date.parse(option.dataset.start) < Date.parse(choice.dataset.end) && Date.parse(choice.dataset.start) < Date.parse(option.dataset.end);
+      const matches = !!mine.value && option.dataset.day === allocationDay.value && choice.dataset.partners.split(',').includes(option.value);
       if (matches) available.push(option);
       option.hidden = !matches;
       option.disabled = !matches;

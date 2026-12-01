@@ -10,8 +10,8 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from .google_editor import EditorError, ready
-from .models import BundleExchange, Exchange, SheetsEditorConnection, SheetsWritePilot, SheetsWritePreview
-from .sheets_write import pilot_sources, preview_exchange, preview_bundle_exchange, apply_preview
+from .models import Allocation, BundleExchange, Exchange, SheetsEditorConnection, SheetsWritePilot, SheetsWritePreview
+from .sheets_write import pilot_sources, preview_exchange, preview_bundle_exchange, preview_allocation, apply_preview
 
 
 @login_required
@@ -21,12 +21,15 @@ def pilot(request):
     selected=SheetsWritePilot.objects.select_related('source').filter(key='pilot').first()
     exchanges=Exchange.objects.none()
     bundles=BundleExchange.objects.none()
+    allocations=Allocation.objects.none()
     sources=pilot_sources()
     source_id=request.GET.get('source','')
     source_filter=sources.filter(pk=source_id).first() if source_id.isdigit() else None
     if source_filter is None and selected:source_filter=sources.filter(pk=selected.source_id).first()
     if source_filter is None:source_filter=sources.first()
     if source_filter:
+        allocations=Allocation.objects.filter(status='accepted', mine__source=source_filter.spreadsheet_id,
+            theirs__source=source_filter.spreadsheet_id).select_related('mine','theirs','proposer','recipient').order_by('-pk')[:50]
         exchanges=Exchange.objects.filter(status='accepted',offered__source=source_filter.spreadsheet_id,
             requested__source=source_filter.spreadsheet_id,offered__starts_at__gte=start,
             requested__starts_at__gte=start).select_related('offered','requested','proposer','recipient').order_by('-pk')[:50]
@@ -34,7 +37,7 @@ def pilot(request):
             items__shift__starts_at__gte=start).select_related('proposer','recipient').prefetch_related('items__shift').distinct().order_by('-pk')[:50]
     previews=SheetsWritePreview.objects.filter(account=request.user).select_related('exchange','bundle','source').order_by('-pk')[:30]
     response=render(request,'sheets_write_pilot.html',{'tab':'sources','pilot':selected,
-        'sources':sources,'exchanges':exchanges,'bundles':bundles,'previews':previews,
+        'sources':sources,'exchanges':exchanges,'bundles':bundles,'allocations':allocations,'previews':previews,
         'connection':SheetsEditorConnection.objects.filter(key='pilot').first(),
         'setup_error':ready(request),'callback_uri':request.build_absolute_uri(reverse('google_editor_callback')),
         'selected_source':source_filter})
@@ -86,6 +89,22 @@ def preview_bundle(request,pk):
         record(request,'Prévia Google bloqueada',decision,str(error))
         messages.error(request,str(error));return redirect('sheets_write_pilot')
     return redirect('sheets_write_review',pk=result.pk)
+
+
+@login_required
+@require_POST
+def allocation_preview(request, pk):
+    if not request.user.is_superuser:
+        return HttpResponseForbidden()
+    decision = get_object_or_404(Allocation, pk=pk)
+    try:
+        result = preview_allocation(request.user, pk)
+    except EditorError as error:
+        from .operations import record
+        record(request, 'Prévia Google bloqueada', decision, str(error))
+        messages.error(request, str(error))
+        return redirect('operations')
+    return redirect('sheets_write_review', pk=result.pk)
 
 
 @login_required

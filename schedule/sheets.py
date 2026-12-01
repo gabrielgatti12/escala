@@ -280,6 +280,19 @@ def sync_workbook(book, source):
                 if activity.pk in allocated_metadata:
                     Shift.objects.filter(external_id__in=allocated_metadata[activity.pk]).update(active=True, **metadata)
                 continue
+            # A written division leaves one name in each source row. Keep the
+            # confirmed shift (and any requests attached to it) across imports.
+            if not marked and len(users) == 1:
+                assigned = [a for a in assigned_slots.get((day, source_cell), ())
+                            if a.active and a.allocated_to_id == users[0].pk and
+                            (a.starts_at, a.ends_at, a.sector) == (start, end, f'{location} · {sector}'[:120])]
+                if len(assigned) == 1:
+                    activity = assigned[0]
+                    confirmed = list(Shift.objects.filter(external_id__in=allocated_metadata[activity.pk], active=True)[:2])
+                    if len(confirmed) == 1:
+                        shared_seen.append(activity.external_id)
+                        update_metadata(confirmed[0], metadata)
+                        continue
             for user in users:
                 label=f'{location} · {sector}'[:120]
                 key=f'{day}|{start.isoformat()}|{end.isoformat()}|{user.username}|{label}'

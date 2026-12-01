@@ -4,7 +4,7 @@ Esta versão acrescenta o painel `/gestao/`, a solicitação de primeiro acesso 
 
 ## Aplicar na Oracle
 
-A migração **0023** cria solicitações de acesso e histórico de suporte. Preserve o volume do banco e os arquivos OAuth/Drive já instalados.
+A migração **0023** cria solicitações de acesso e histórico de suporte. A **0024** permite vincular a prévia de gravação a uma divisão aceita. Preserve o volume do banco e os arquivos OAuth/Drive já instalados.
 
 ```bash
 cd /opt/escala-app &&
@@ -43,7 +43,7 @@ Em **Planilhas e fontes → Gravar trocas no Google**, a conexão OAuth existent
 
 São aceitos estágios futuros, cinderelas, noturnos/24h e diurnos/fins de semana. O administrador prepara a prévia e confirma cada envio; o aceite dos residentes atualiza o aplicativo e não envia uma gravação automática. A conta Google precisa conseguir ler e editar cada arquivo.
 
-As duas partes precisam estar **no mesmo arquivo Google**. Abas de meses diferentes no mesmo arquivo são permitidas e enviadas em um único lote. Uma troca entre arquivos distintos fica no aplicativo e exige conferência separada; esta versão não faz gravação parcial entre arquivos. Divisões da dupla continuam locais. Atividades envolvidas em mais de uma troca aceita continuam exigindo conciliação.
+As duas partes precisam estar **no mesmo arquivo Google**. Abas de meses diferentes no mesmo arquivo são permitidas e enviadas em um único lote. Uma troca entre arquivos distintos fica no aplicativo e exige conferência separada; esta versão não faz gravação parcial entre arquivos. Divisões aceitas de uma mesma fonte semanal aparecem em **Painel de acompanhamento → Prévias pendentes**, inclusive quando o aceite antecede a atualização. A prévia indica em cada linha quem permanece em azul e qual célula de nome será limpa. A confirmação preserva a fórmula do nome mantido e remove o conteúdo da célula indicada para limpeza. Atividades envolvidas em mais de uma troca aceita continuam exigindo conciliação.
 
 As regras de grupo permanecem: R1 com R1; R2 e R3 entre si, dentro do mesmo tipo de plantão. Nomes gravados usam azul **#0000ff**. A prévia mostra abas, células e nomes, e informa que eventuais fórmulas nessas células serão substituídas por nomes fixos, preservando os demais formatos. A confirmação relê a origem; se houver divergência, não completa apenas parte da troca. As cores de atividades e a ordenação cronológica dos calendários foram mantidas.
 

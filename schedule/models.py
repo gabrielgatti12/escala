@@ -276,6 +276,7 @@ class SheetsWritePilot(models.Model):
 class SheetsWritePreview(models.Model):
     exchange = models.ForeignKey(Exchange, on_delete=models.PROTECT, null=True, blank=True)
     bundle = models.ForeignKey('BundleExchange', on_delete=models.PROTECT, null=True, blank=True)
+    allocation = models.ForeignKey(Allocation, on_delete=models.PROTECT, null=True, blank=True)
     account = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     source = models.ForeignKey(SheetSource, on_delete=models.PROTECT)
     plan = models.JSONField(default=dict)
@@ -287,11 +288,15 @@ class SheetsWritePreview(models.Model):
 
     @property
     def decision_label(self):
+        if self.allocation_id:
+            return f'Divisão da dupla #{self.allocation_id}'
         return f'Troca de conjunto #{self.bundle_id}' if self.bundle_id else f'Troca #{self.exchange_id}'
 
     class Meta:
         constraints = [models.CheckConstraint(
-            condition=(models.Q(exchange__isnull=False,bundle__isnull=True)|models.Q(exchange__isnull=True,bundle__isnull=False)),
+            condition=(models.Q(exchange__isnull=False, bundle__isnull=True, allocation__isnull=True)
+                       | models.Q(exchange__isnull=True, bundle__isnull=False, allocation__isnull=True)
+                       | models.Q(exchange__isnull=True, bundle__isnull=True, allocation__isnull=False)),
             name='sheets_preview_one_decision',
         )]
 

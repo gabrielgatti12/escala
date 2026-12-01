@@ -60,8 +60,12 @@ class GoogleFixture:
                 value=change['rows'][0]['values'][0]
                 fields=change['fields'].split(',')
                 if 'userEnteredValue' in fields:
-                    cell['userEnteredValue']=copy.deepcopy(value['userEnteredValue'])
-                    cell['effectiveValue']=cell['userEnteredValue'].copy()
+                    if 'userEnteredValue' in value:
+                        cell['userEnteredValue']=copy.deepcopy(value['userEnteredValue'])
+                        cell['effectiveValue']=cell['userEnteredValue'].copy()
+                    else:
+                        cell.pop('userEnteredValue', None)
+                        cell.pop('effectiveValue', None)
                     cell.pop('textFormatRuns',None)
                 for field in fields:
                     if field=='userEnteredValue':continue

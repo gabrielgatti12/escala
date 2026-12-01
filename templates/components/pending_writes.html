@@ -1,12 +1,15 @@
 <section class="panel ops-panel" id="previas-pendentes">
   <h2>Prévias pendentes <span class="badge gray">{{ write_queue.paginator.count }}</span></h2>
-  <p>Trocas aceitas pelos dois residentes que aguardam conferência para gravação no Google. Inclui todas as turmas. Cada prévia reúne atividades futuras de um mesmo arquivo.</p>
+  <p>Trocas e divisões aceitas pelos dois residentes que aguardam conferência para gravação no Google. Inclui todas as turmas. Cada prévia reúne atividades de um mesmo arquivo.</p>
   {% for row in write_queue %}
     <article class="ops-row">
-      <strong>{% if row.kind == 'bundle' %}Troca de conjunto{% else %}Troca individual{% endif %} #{{ row.pk }}</strong>
+      <strong>{% if row.kind == 'allocation' %}Divisão da dupla{% elif row.kind == 'bundle' %}Troca de conjunto{% else %}Troca individual{% endif %} #{{ row.pk }}</strong>
       <p>{{ row.decision.proposer.get_full_name|default:row.decision.proposer.username }} ↔ {{ row.decision.recipient.get_full_name|default:row.decision.recipient.username }} · Aceita em {{ row.resolved_at|date:'d/m/Y H:i' }}</p>
       {% if row.kind == 'exchange' %}
         <p>{{ row.decision.offered.starts_at|date:'d/m H:i' }} · {{ row.decision.offered.display_sector }} ↔ {{ row.decision.requested.starts_at|date:'d/m H:i' }} · {{ row.decision.requested.display_sector }}</p>
+      {% elif row.kind == 'allocation' %}
+        <p>{{ row.decision.mine.starts_at|date:'d/m H:i' }} · {{ row.decision.mine.display_sector }} → {{ row.decision.proposer.get_full_name|default:row.decision.proposer.username }}</p>
+        <p>{{ row.decision.theirs.starts_at|date:'d/m H:i' }} · {{ row.decision.theirs.display_sector }} → {{ row.decision.recipient.get_full_name|default:row.decision.recipient.username }}</p>
       {% else %}
         <details><summary>Ver atividades da troca</summary>{% for item in row.decision.items.all %}<p>{{ item.shift.starts_at|date:'d/m H:i' }} · {{ item.shift.display_sector }}</p>{% endfor %}</details>
       {% endif %}
@@ -16,7 +19,7 @@
         <a class="button primary" href="{% url 'sheets_write_review' row.preview.pk %}">Abrir prévia</a>
       {% else %}
         {% if row.preview.state == 'conflict' or row.preview.state == 'unknown' %}<p>{{ row.preview.message }}</p>{% endif %}
-        <form method="post" action="{% if row.kind == 'bundle' %}{% url 'sheets_write_bundle_preview' row.pk %}{% else %}{% url 'sheets_write_preview' row.pk %}{% endif %}">
+        <form method="post" action="{% if row.kind == 'allocation' %}{% url 'sheets_allocation_preview' row.pk %}{% elif row.kind == 'bundle' %}{% url 'sheets_write_bundle_preview' row.pk %}{% else %}{% url 'sheets_write_preview' row.pk %}{% endif %}">
           {% csrf_token %}<button class="button secondary">{% if row.preview %}Preparar nova prévia{% else %}Preparar prévia{% endif %}</button>
         </form>
       {% endif %}

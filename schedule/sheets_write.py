@@ -14,7 +14,7 @@ from openpyxl.utils.datetime import from_excel
 
 from .google_editor import EditorError, authorized_session
 from .identity import is_account_enabled
-from .models import Exchange, SheetSource, SheetsEditorConnection, SheetsWritePilot, SheetsWritePreview
+from .models import Allocation, Exchange, SheetSource, SheetsEditorConnection, SheetsWritePilot, SheetsWritePreview
 from .source_metadata import ADMINISTRATIVE_FONT
 from .sheets import HOURS, digest, parse_shift_hours
 
@@ -27,8 +27,11 @@ FONT_COLOR_FIELD = 'userEnteredFormat.textFormat.foregroundColorStyle'
 
 def pilot_sources():
     from .models import Shift
+    divisions = Allocation.objects.filter(status='accepted').values('mine__source')
     ids=Shift.objects.filter(active=True,starts_at__gt=timezone.now()).exclude(source='').values_list('source',flat=True)
-    return SheetSource.objects.filter(enabled=True,format__in=['weekly','plantoes','cinderelas'],spreadsheet_id__in=ids).order_by('name')
+    return SheetSource.objects.filter(enabled=True, format__in=['weekly', 'plantoes', 'cinderelas']).filter(
+        Q(spreadsheet_id__in=ids) | Q(format='weekly', spreadsheet_id__in=divisions)
+    ).order_by('name')
 
 
 def _is_bundle(exchange):
@@ -91,6 +94,8 @@ def _eligible(exchange,account):
     if not pilot:
         raise EditorError('Habilite a gravação nas planilhas importadas pelo painel administrativo.')
     if exchange.status!='accepted':raise EditorError('A troca precisa ter sido aceita pelos dois residentes.')
+    if isinstance(exchange, Allocation):
+        return _eligible_allocation(exchange, account)
     entries=_entries(exchange)
     if (exchange.proposer.get_full_name() or exchange.proposer.username).casefold()==(exchange.recipient.get_full_name() or exchange.recipient.username).casefold():
         raise EditorError('Os nomes dos residentes são ambíguos para esta gravação.')
@@ -123,10 +128,14 @@ def _eligible(exchange,account):
         raise EditorError('Atividades com mais de uma troca aceita exigem conciliação antes da gravação.')
     if not exchange.proposer.is_active or not exchange.recipient.is_active:
         raise EditorError('Um dos residentes está desativado.')
+    return source, _editor_connection(account)
+
+
+def _editor_connection(account):
     connection=SheetsEditorConnection.objects.select_related('connected_by').filter(key='pilot',connected_by=account).first()
     if not connection or not is_account_enabled(connection.connected_by) or not connection.connected_by.is_superuser:
         raise EditorError('Conecte uma conta Google com acesso de editor.')
-    return source,connection
+    return connection
 
 
 def _request_json(session,method,url,**kwargs):
@@ -265,10 +274,7 @@ def _color_update(cell,write_name):
     return value,','.join(fields)
 
 
-def _slot(sheet,cells,shift,old_owner,new_owner):
-    if shift.category!='regular':
-        from .sheets_monthly import monthly_slot
-        return monthly_slot(sheet,cells,shift,old_owner,new_owner)
+def _weekly_cells(sheet,cells,shift, *, division=False):
     try:
         col,row,end_col,end_row=range_boundaries(shift.source_cell)
         if row!=end_row or col+4!=end_col or col<2 or row<3:raise ValueError
@@ -300,7 +306,9 @@ def _slot(sheet,cells,shift,old_owner,new_owner):
         name=_value(cells,row,column)
         if name is None or (isinstance(name,str) and not name.strip()):continue
         if not isinstance(name,str):raise EditorError('O nome na planilha não é um texto válido.')
-        if _administrative_font(cells[row,column],sheet.get('_theme_colors', {})):continue
+        if _administrative_font(cells[row,column],sheet.get('_theme_colors', {})):
+            if division:raise EditorError('Há um nome administrativo nesta linha. Confira a divisão na origem.')
+            continue
         for merge in sheet.get('merges',[]):
             if merge.get('startRowIndex',0)<=row-1<merge.get('endRowIndex',0) and merge.get('startColumnIndex',0)<=column-1<merge.get('endColumnIndex',0):
                 if (merge.get('startRowIndex')!=row-1 or merge.get('endRowIndex')!=row or merge.get('startColumnIndex',0)<col+2 or merge.get('endColumnIndex',0)>col+4):
@@ -312,6 +320,14 @@ def _slot(sheet,cells,shift,old_owner,new_owner):
                          'effective_font_format':cell.get('effectiveFormat',{}).get('textFormat',{}),
                          'text_format_runs':cell.get('textFormatRuns',[]),'font_is_blue':_blue_font(cell)})
     if not occupied:raise EditorError('A origem não contém o residente desta atividade.')
+    return day, occupied
+
+
+def _slot(sheet,cells,shift,old_owner,new_owner):
+    if shift.category!='regular':
+        from .sheets_monthly import monthly_slot
+        return monthly_slot(sheet,cells,shift,old_owner,new_owner)
+    day,occupied=_weekly_cells(sheet,cells,shift)
     old=all(_matches(cell['name'],old_owner) for cell in occupied)
     final=all(_matches(cell['name'],new_owner) for cell in occupied)
     if not old and not final:raise EditorError('O nome na origem diverge dos dois residentes da troca. Nenhuma célula foi gravada.')
@@ -319,7 +335,69 @@ def _slot(sheet,cells,shift,old_owner,new_owner):
             'date':day.isoformat(),'name':occupied[0]['name'],'new_label':new_owner.get_full_name() or new_owner.username}
 
 
+def _eligible_allocation(decision, account):
+    from .models import Shift
+    mine, theirs = decision.mine, decision.theirs
+    source = SheetSource.objects.filter(spreadsheet_id=mine.source, format='weekly', enabled=True).first()
+    if not source or theirs.source != mine.source:
+        raise EditorError('A divisão precisa pertencer a uma única planilha semanal ativa.')
+    pair = {decision.proposer_id, decision.recipient_id}
+    if (not decision.resolved_at or len(pair) != 2 or mine.pk == theirs.pk
+            or not decision.proposer.is_active or not decision.recipient.is_active):
+        raise EditorError('Confira os dois participantes e o aceite registrado para a divisão.')
+    for activity, owner in [(mine, decision.proposer), (theirs, decision.recipient)]:
+        if (not activity.active or activity.source_tab != TAB or activity.allocated_to_id != owner.pk
+                or set(activity.residents.values_list('pk', flat=True)) != pair):
+            raise EditorError('A dupla ou o responsável pela atividade mudou desde o aceite.')
+        shift = Shift.objects.filter(external_id=f'allocation:{decision.pk}:{activity.pk}', resident=owner,
+                                     active=True, requires_reconciliation=False, starts_at=activity.starts_at,
+                                     ends_at=activity.ends_at, sector=activity.sector).first()
+        if shift is None:
+            raise EditorError('A atividade confirmada no calendário diverge da divisão aceita.')
+        if (shift.offers.filter(status='accepted').exists() or shift.requests.filter(status='accepted').exists()
+                or shift.bundle_exchanges.filter(status='accepted').exists()):
+            raise EditorError('Uma atividade da divisão já passou por outra troca. Confira a escala antes de gravar.')
+    return source, _editor_connection(account)
+
+
+def _allocation_plan(decision, session, source, connection):
+    sheet, cells = _read_book(session, source)
+    _read_name_formats(session, source, sheet, cells, [decision.mine.source_cell, decision.theirs.source_cell])
+    sheet_id = sheet['properties']['sheetId']
+    plan = {'spreadsheet_id': source.spreadsheet_id, 'sheet_id': sheet_id, 'decision_type': 'allocation',
+            'allocation': decision.pk, 'connection': connection.connected_at.isoformat(), 'email': connection.email,
+            'summary': [], 'cells': [], 'app_state': _app_state(decision)}
+    states = set()
+    used = set()
+    for activity, owner, partner in [(decision.mine, decision.proposer, decision.recipient),
+                                     (decision.theirs, decision.recipient, decision.proposer)]:
+        day, occupied = _weekly_cells(sheet, cells, activity, division=True)
+        keep = [c for c in occupied if _matches(c['name'], owner)]
+        clear = [c for c in occupied if _matches(c['name'], partner)]
+        if (len(keep) != 1 or len(clear) > 1 or len(occupied) != 1 + len(clear)
+                or keep[0] in clear or any(not c['old'] for c in occupied)):
+            raise EditorError('Os nomes na origem divergem da divisão aceita. Confira as duas linhas.')
+        states.add('pair' if clear else 'final')
+        plan['summary'].append({'date': day.isoformat(), 'sector': activity.display_sector,
+                                'before': ' e '.join(c['name'] for c in occupied), 'after': keep[0]['name']})
+        for cell in occupied:
+            if cell['address'] in used:
+                raise EditorError('As atividades da divisão apontam para a mesma célula.')
+            used.add(cell['address'])
+            action = 'clear' if cell in clear else 'keep'
+            plan['cells'].append({**cell, 'action': action, 'sheet_id': sheet_id, 'tab': TAB})
+    if len(states) != 1:
+        raise EditorError('Apenas uma das atividades reflete a divisão aceita. Confira as duas linhas na planilha.')
+    plan['already_applied'] = states == {'final'}
+    plan['needs_color'] = any(not c['font_is_blue'] for c in plan['cells'] if c['action'] == 'keep')
+    return plan
+
+
 def _app_state(exchange):
+    if isinstance(exchange, Allocation):
+        return [{'id': a.pk, 'owner': a.allocated_to_id, 'source': a.source, 'cell': a.source_cell,
+                 'start': a.starts_at.isoformat(), 'end': a.ends_at.isoformat(), 'sector': a.sector}
+                for a in (exchange.mine, exchange.theirs)]
     rows=[{'id':shift.pk,'owner':shift.resident_id,'original_owner':old_owner.pk,'side':side,
            'source':shift.source,'tab':shift.source_tab,'cell':shift.source_cell,
            'start':shift.starts_at.isoformat(),'end':shift.ends_at.isoformat(),'sector':shift.sector}
@@ -329,6 +407,8 @@ def _app_state(exchange):
 
 def make_plan(exchange,session,account):
     source,connection=_eligible(exchange,account)
+    if isinstance(exchange, Allocation):
+        return _allocation_plan(exchange, session, source, connection)
     entries=_entries(exchange)
     books={tab:_read_book(session,source,tab) for tab in sorted({shift.source_tab for shift,_,_,_ in entries})}
     for tab,(sheet,cells) in books.items():
@@ -377,7 +457,7 @@ def _preview(account,decision):
         with authorized_session(account) as session:plan=make_plan(decision,session,account)
     except EditorError:raise
     except Exception as error:raise EditorError('Não foi possível ler a fonte com essa conta Google. Confira a conexão e o acesso de editor.') from error
-    target={'bundle':decision} if _is_bundle(decision) else {'exchange':decision}
+    target={_decision_field(decision): decision}
     return SheetsWritePreview.objects.create(**target,account=account,source=source,plan=plan)
 
 
@@ -389,7 +469,23 @@ def preview_bundle_exchange(account,pk):
     return _preview(account,_bundle(pk))
 
 
+def _decision_field(decision):
+    if isinstance(decision, Allocation):
+        return 'allocation'
+    return 'bundle' if _is_bundle(decision) else 'exchange'
+
+
+def _allocation(pk):
+    return Allocation.objects.select_related('mine', 'theirs', 'proposer', 'recipient').get(pk=pk)
+
+
+def preview_allocation(account, pk):
+    return _preview(account, _allocation(pk))
+
+
 def _decision(preview):
+    if preview.allocation_id:
+        return _allocation(preview.allocation_id)
     return _bundle(preview.bundle_id) if preview.bundle_id else _exchange(preview.exchange_id)
 
 
@@ -402,7 +498,8 @@ def apply_preview(account,pk):
     with transaction.atomic():
         preview=SheetsWritePreview.objects.select_for_update().get(pk=pk,account=account)
         if preview.state!='preview' or timezone.now()-preview.created_at>PREVIEW_LIFETIME:raise EditorError('Esta prévia já foi utilizada ou expirou. Prepare outra conferência.')
-        target={'bundle_id':preview.bundle_id} if preview.bundle_id else {'exchange_id':preview.exchange_id}
+        decision = _decision(preview)
+        target = {_decision_field(decision): decision}
         busy=SheetsWritePreview.objects.filter(**target,state='writing')
         cutoff=timezone.now()-timedelta(minutes=10)
         busy.filter(Q(started_at__lt=cutoff)|Q(started_at__isnull=True,created_at__lt=cutoff)).update(
@@ -422,8 +519,10 @@ def apply_preview(account,pk):
                 raise EditorError('A configuração ou a escala mudou durante a conferência. Prepare outra prévia.')
             requests=[]
             for cell in current['cells']:
-                if not current['already_applied'] or not cell['font_is_blue']:
-                    value,fields=_color_update(cell,write_name=not current['already_applied'])
+                clear = cell.get('action') == 'clear'
+                write_name = not current['already_applied'] and 'action' not in cell
+                if clear or write_name or not cell['font_is_blue']:
+                    value,fields = ({}, 'userEnteredValue') if clear else _color_update(cell, write_name)
                     requests.append({'updateCells':{'range':{'sheetId':cell.get('sheet_id',current['sheet_id']),'startRowIndex':cell['row'],
                         'endRowIndex':cell['row']+1,'startColumnIndex':cell['column'],'endColumnIndex':cell['column']+1},
                         'rows':[{'values':[value]}], 'fields':fields}})
@@ -433,7 +532,8 @@ def apply_preview(account,pk):
                 confirmed=make_plan(_decision(preview),session,account)
                 if not confirmed['already_applied']:raise EditorError('O retorno Google não confirmou todos os nomes. Confira o resultado antes de reenviar.')
                 if confirmed['needs_color']:raise EditorError('O retorno Google não confirmou a fonte azul #0000ff. Confira a formatação antes de preparar outra prévia.')
-        preview.state='done';preview.message='Troca conferida na planilha.'
+        preview.state='done'
+        preview.message = 'Divisão conferida na planilha.' if preview.allocation_id else 'Troca conferida na planilha.'
     except Exception as error:
         preview.state='unknown' if sending else 'conflict'
         preview.message=(str(error) if isinstance(error,EditorError) else 'Não foi possível confirmar o resultado. Confira a fonte e a conexão Google antes de preparar outra prévia.')[:250]

@@ -15,6 +15,7 @@ urlpatterns = [
     path('trocas/combinadas/enviar/',bundle_views.confirm,name='bundle_confirm'),
     path('trocas/combinadas/<int:pk>/',bundle_views.detail,name='bundle_detail'),
     path('trocas/combinadas/<int:pk>/<str:action>/',bundle_views.respond,name='bundle_respond'),
+    path('google/planilhas/divisoes/<int:pk>/previa/',sheets_write_views.allocation_preview,name='sheets_allocation_preview'),
     path('google/planilhas/conjuntos/<int:pk>/previa/',sheets_write_views.preview_bundle,name='sheets_write_bundle_preview'),
     path('google/planilhas/',sheets_write_views.pilot,name='sheets_write_pilot'),
     path('google/planilhas/configurar/',sheets_write_views.configure,name='sheets_write_configure'),

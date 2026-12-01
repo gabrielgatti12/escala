@@ -3,7 +3,7 @@ from django.core.paginator import Paginator
 from django.db.models import Count, F, Min, OuterRef, Subquery, Value
 from django.utils import timezone
 
-from .models import BundleExchange, Exchange, SheetSource, SheetsWritePreview
+from .models import Allocation, BundleExchange, Exchange, SheetSource, SheetsWritePreview
 from .sheets_write import PREVIEW_LIFETIME
 
 
@@ -20,11 +20,14 @@ def pending_writes(now):
         first_start=Min('shifts__starts_at'),
     ).filter(source_count=1, source_id__in=weekly, first_start__gt=now).exclude(shifts__active=False)
 
+    allocations = Allocation.objects.filter(status='accepted', mine__source__in=weekly,
+                                             theirs__source=F('mine__source'))
+
     def decisions(query, kind):
         return (query.exclude(sheetswritepreview__state__in=['done', 'reverted'])
                 .order_by().annotate(kind=Value(kind)).values('pk', 'resolved_at', 'kind'))
 
-    return decisions(singles, 'exchange').union(decisions(bundles, 'bundle'), all=True).order_by('resolved_at', 'kind', 'pk')
+    return decisions(singles, 'exchange').union(decisions(bundles, 'bundle'), decisions(allocations, 'allocation'), all=True).order_by('resolved_at', 'kind', 'pk')
 
 
 def review_page(account, page_number):
@@ -32,12 +35,14 @@ def review_page(account, page_number):
     page = Paginator(pending_writes(now), 20).get_page(page_number)
     rows = list(page.object_list)
     preview_ids = set()
-    for kind, model in [('exchange', Exchange), ('bundle', BundleExchange)]:
+    for kind, model in [('exchange', Exchange), ('bundle', BundleExchange), ('allocation', Allocation)]:
         ids = [row['pk'] for row in rows if row['kind'] == kind]
         latest = SheetsWritePreview.objects.filter(**{kind: OuterRef('pk')}).order_by('-pk')
         decisions = model.objects.select_related('proposer', 'recipient').annotate(last_preview=Subquery(latest.values('pk')[:1]))
         if kind == 'exchange':
             decisions = decisions.select_related('offered', 'requested')
+        elif kind == 'allocation':
+            decisions = decisions.select_related('mine', 'theirs')
         else:
             decisions = decisions.prefetch_related('items__shift')
         items = decisions.in_bulk(ids)

@@ -14,13 +14,13 @@ from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from .google_editor import EditorError, authorized_session
+from .google_editor import EditorError, authorized_session, read_failure_message
 from .identity import is_account_enabled
 from .models import (
     BundleExchange, BundleExchangeItem, Exchange, ExchangeTopic, Notification,
     SheetsEditorConnection, SheetsSourceCheck, SheetsWritePreview, Shift,
 )
-from .sheets_write import TAB, _bundle_snapshot, _decision, _entries, _is_bundle, _matches, _read_book, _read_name_formats, _slot
+from .sheets_write import TAB, _bundle_snapshot, _decision, _entries, _is_bundle, _matches, _read_source_tabs, _read_name_formats, _slot
 
 
 @dataclass
@@ -245,25 +245,6 @@ def _restore(preview, account, digest):
         )
 
 
-def _read_failure_message(error):
-    # Application errors are controlled messages; never display transport bodies,
-    # URLs, OAuth payloads or arbitrary exception text.
-    if isinstance(error, EditorError):
-        return str(error)[:250]
-    status=getattr(getattr(error,'response',None),'status_code',None)
-    messages={
-        400:'O Google recusou a consulta à planilha (HTTP 400). A leitura precisa ser corrigida; nomes locais preservados.',
-        401:'A conexão Google expirou ou foi revogada (HTTP 401). Reconecte a conta Google e confira novamente.',
-        403:'O Google negou a leitura (HTTP 403). Confira o acesso à planilha e a Google Sheets API no projeto.',
-        404:'A planilha não foi encontrada pela conta Google conectada (HTTP 404). Confira o acesso ao arquivo.',
-        429:'O limite de consultas do Google foi atingido (HTTP 429). Aguarde e tente conferir novamente.',
-    }
-    if status in messages:return messages[status]
-    if type(error).__name__ in ['RefreshError','TransportError']:
-        return 'Não foi possível renovar a conexão Google. Reconecte sua conta Google e confira novamente.'
-    return 'Falha de comunicação ao ler o Google. Tente novamente; nomes locais preservados.'
-
-
 def reconcile_confirmed_writes(account):
     """Run only for an admin POST; perform authenticated GETs, never remote writes."""
     result = SourceCheckResult()
@@ -297,7 +278,7 @@ def reconcile_confirmed_writes(account):
                 source = previews[0].source
                 try:
                     tabs={record.get('tab',TAB) for item in previews for record in item.plan.get('app_state',[]) if isinstance(record,dict)}
-                    books={tab:_read_book(session,source,tab) for tab in sorted(tabs)}
+                    books = _read_source_tabs(session, source, tabs)
                     if TAB in books:
                         references = {record['cell'] for item in previews for record in item.plan.get('app_state', [])
                                       if isinstance(record, dict) and record.get('tab', TAB) == TAB and record.get('cell')}
@@ -306,7 +287,7 @@ def reconcile_confirmed_writes(account):
                 except Exception as error:
                     # OAuth/transport errors can include secrets: never echo their text.
                     for preview in previews:
-                        _audit(preview, account, 'unavailable', _read_failure_message(error))
+                        _audit(preview, account, 'unavailable', read_failure_message(error))
                     result.unavailable += len(previews)
                     continue
                 for preview in previews:

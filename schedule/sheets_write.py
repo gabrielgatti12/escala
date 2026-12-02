@@ -12,7 +12,7 @@ from django.utils.text import slugify
 from openpyxl.utils.cell import range_boundaries, get_column_letter
 from openpyxl.utils.datetime import from_excel
 
-from .google_editor import EditorError, authorized_session
+from .google_editor import EditorError, authorized_session, read_failure_message
 from .rotation_links import assignments, continuations
 from .identity import is_account_enabled
 from .models import Allocation, Exchange, SheetSource, SheetsEditorConnection, SheetsWritePilot, SheetsWritePreview
@@ -170,6 +170,29 @@ def _read_book(session,source,tab=TAB):
                 cells[row_index,column]=value
                 if len(cells)>2_000_000:raise EditorError('A aba excede o limite de leitura.')
     return sheet,cells
+
+
+def _read_source_tabs(session, source, tabs):
+    if source.format not in ('cinderelas', 'plantoes'):
+        return {tab: _read_book(session, source, tab) for tab in sorted(tabs)}
+
+    from .cinderelas_parser import month_key
+    catalog = _request_json(session, 'GET', API + source.spreadsheet_id, params={'fields': 'sheets(properties(sheetId,title))'})
+    properties = [sheet['properties'] for sheet in catalog.get('sheets', [])]
+    books = {}
+    for tab in sorted(tabs):
+        month = month_key(tab)
+        matches = [item for item in properties if month and month_key(item['title']) == month]
+        if not matches:
+            raise EditorError(f'A aba de {tab} não foi encontrada no Google Sheets. Confira as abas da fonte.')
+        if len(matches) != 1:
+            raise EditorError(f'Mais de uma aba no Google Sheets corresponde a {tab}. Confira qual é a escala do mês.')
+        remote = matches[0]
+        sheet, cells = _read_book(session, source, remote['title'])
+        if sheet['properties']['sheetId'] != remote['sheetId']:
+            raise EditorError('A aba mensal mudou durante a leitura. Prepare outra conferência.')
+        books[tab] = sheet, cells
+    return books
 
 
 def _read_name_formats(session,source,sheet,cells,references):
@@ -430,7 +453,7 @@ def make_plan(exchange,session,account):
     if isinstance(exchange, Allocation):
         return _allocation_plan(exchange, session, source, connection)
     entries=_entries(exchange)
-    books={tab:_read_book(session,source,tab) for tab in sorted({shift.source_tab for shift,_,_,_ in entries})}
+    books = _read_source_tabs(session, source, {shift.source_tab for shift, _, _, _ in entries})
     for tab,(sheet,cells) in books.items():
         references = {shift.source_cell for shift,_,_,_ in entries if shift.source_tab == tab}
         _read_name_formats(session,source,sheet,cells,references)
@@ -454,7 +477,7 @@ def make_plan(exchange,session,account):
         desired=item['name'] if already else canonical[new_owner.pk]
         result['summary'].append({'date':item['date'],'sector':item['sector'],'before':item['name'],'after':desired,'side':side})
         for cell in item['cells']:
-            result['cells'].append({**cell,'new_name':desired,'sheet_id':books[tab][0]['properties']['sheetId'],'tab':tab})
+            result['cells'].append({**cell,'new_name':desired,'sheet_id':books[tab][0]['properties']['sheetId'],'tab':books[tab][0]['properties']['title']})
     coordinates=[(cell['sheet_id'],cell['row'],cell['column']) for cell in result['cells']]
     if len(coordinates)!=len(set(coordinates)):raise EditorError('As atividades apontam para a mesma célula; confira a origem.')
     result['needs_color']=any(not cell['font_is_blue'] for cell in result['cells'])
@@ -476,7 +499,7 @@ def _preview(account,decision):
     try:
         with authorized_session(account) as session:plan=make_plan(decision,session,account)
     except EditorError:raise
-    except Exception as error:raise EditorError('Não foi possível ler a fonte com essa conta Google. Confira a conexão e o acesso de editor.') from error
+    except Exception as error:raise EditorError(read_failure_message(error)) from error
     target={_decision_field(decision): decision}
     return SheetsWritePreview.objects.create(**target,account=account,source=source,plan=plan)
 

@@ -29,6 +29,26 @@ class EditorError(ValueError):
     """Safe explanation; never include provider responses or credential values."""
 
 
+def read_failure_message(error):
+    # Application errors are controlled messages; never display transport bodies,
+    # URLs, OAuth payloads or arbitrary exception text.
+    if isinstance(error, EditorError):
+        return str(error)[:250]
+    status=getattr(getattr(error,'response',None),'status_code',None)
+    messages={
+        400:'O Google recusou a consulta à planilha (HTTP 400). A leitura precisa ser corrigida; nomes locais preservados.',
+        401:'A conexão Google expirou ou foi revogada (HTTP 401). Reconecte a conta Google e confira novamente.',
+        403:'O Google negou a leitura (HTTP 403). Confira o acesso à planilha e a Google Sheets API no projeto.',
+        404:'A planilha não foi encontrada pela conta Google conectada (HTTP 404). Confira o acesso ao arquivo.',
+        429:'O limite de consultas do Google foi atingido (HTTP 429). Aguarde e tente conferir novamente.',
+    }
+    if status in messages:return messages[status]
+    if type(error).__name__ in ['RefreshError','TransportError']:
+        return 'Não foi possível renovar a conexão Google. Reconecte sua conta Google e confira novamente.'
+    return 'Falha de comunicação ao ler o Google. Tente novamente; nomes locais preservados.'
+
+
+
 def cipher():
     path = os.environ.get('GOOGLE_SHEETS_TOKEN_KEY_FILE','/run/secrets/google_sheets_token_key')
     try:

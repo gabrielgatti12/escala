@@ -45,6 +45,8 @@ class MonthlyGoogle:
                     cell['userEnteredValue']=copy.deepcopy(value['userEnteredValue']);cell['effectiveValue']=copy.deepcopy(value['userEnteredValue'])
                 cell['userEnteredFormat']=copy.deepcopy(value['userEnteredFormat'])
             return Reply({})
+        if 'ranges' not in kwargs['params']:
+            return Reply({'sheets':[{'properties':tab['properties'].copy()} for tab in self.sheets]})
         ranges=kwargs['params']['ranges'];ranges=[ranges] if isinstance(ranges,str) else ranges
         titles={region.split('!')[0].strip("'").replace("''", "'") for region in ranges}
         return Reply({'sheets':copy.deepcopy([tab for tab in self.sheets if tab['properties']['title'] in titles])})
@@ -161,3 +163,34 @@ class MonthlyWriteTests(TestCase):
         self.assertEqual(reconcile_confirmed_writes(self.admin).checked,1)
         offered.refresh_from_db();requested.refresh_from_db()
         self.assertFalse(offered.requires_reconciliation);self.assertFalse(requested.requires_reconciliation)
+
+    def test_export_names_resolve_to_live_google_tabs_for_write_and_reconciliation(self):
+        offered, requested = self.accept('12-24')
+        for sheet in self.google.sheets:
+            title = sheet['properties']['title']
+            sheet['properties']['title'] = title[:-4] + '/' + title[-4:]
+        preview = preview_exchange(self.admin, self.exchange.pk)
+        self.assertEqual({c['tab'] for c in preview.plan['cells']}, {'JANEIRO/2035', 'FEVEREIRO/2035'})
+        self.assertEqual({row['tab'] for row in preview.plan['app_state']}, {'JANEIRO2035', 'FEVEREIRO2035'})
+        self.assertFalse(any(method == 'POST' for method, _ in self.google.calls))
+        self.assertEqual(apply_preview(self.admin, preview.pk).state, 'done')
+        self.assertEqual(self.google.cell('JANEIRO/2035', 3, 2)['effectiveValue'], {'stringValue':'Pessoa Dois'})
+        for tab, name in [('JANEIRO/2035', 'Pessoa Um'), ('FEVEREIRO/2035', 'Pessoa Dois')]:
+            self.google.cell(tab, 3, 2)['effectiveValue'] = {'stringValue':name}
+        self.assertEqual(reconcile_confirmed_writes(self.admin).reverted, 1)
+        offered.refresh_from_db()
+        requested.refresh_from_db()
+        self.assertEqual((offered.resident_id, requested.resident_id), (self.a.pk, self.b.pk))
+
+    def test_missing_or_ambiguous_live_month_blocks_preview(self):
+        from .google_editor import EditorError
+        self.accept()
+        january = copy.deepcopy(self.google.sheets[0])
+        january['properties'].update(title='JANEIRO/2035', sheetId=8)
+        self.google.sheets.append(january)
+        with self.assertRaisesMessage(EditorError, 'Mais de uma aba'):
+            preview_exchange(self.admin, self.exchange.pk)
+        self.google.sheets = [self.google.sheets[1]]
+        with self.assertRaisesMessage(EditorError, 'não foi encontrada'):
+            preview_exchange(self.admin, self.exchange.pk)
+        self.assertFalse(any(method == 'POST' for method, _ in self.google.calls))

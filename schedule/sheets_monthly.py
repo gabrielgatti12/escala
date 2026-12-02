@@ -8,7 +8,7 @@ from .google_editor import EditorError
 
 def monthly_slot(sheet,cells,shift,old_owner,new_owner):
     from .sheets_write import _value,_matches,_blue_font
-    from .cinderelas_parser import DAY_COLUMNS,_header_matches
+    from .cinderelas_parser import DAY_COLUMNS,_header_matches,_normalized,month_key
     from .plantao_parser import parse_plantoes
     from .cinderelas_import import source_values
     try:
@@ -16,8 +16,12 @@ def monthly_slot(sheet,cells,shift,old_owner,new_owner):
         if col!=last_col or row!=last_row or col-1 not in DAY_COLUMNS or row<4:raise ValueError
     except (ValueError,TypeError):raise EditorError('A referência do nome deste plantão é inválida; confira a importação.')
     if sheet['properties'].get('hidden'):raise EditorError('A aba mensal está oculta; confira a fonte antes de gravar.')
+    month = month_key(shift.source_tab)
+    if not month or month_key(sheet['properties']['title']) != month:
+        raise EditorError('O mês da aba Google diverge da escala importada.')
     if '_validated_monthly_slots' not in sheet:
-        book=Workbook();tab=book.active;tab.title=sheet['properties']['title']
+        # The live Sheets title may contain '/' and cannot be used as an XLSX title.
+        book=Workbook();tab=book.active;tab.title=_normalized(shift.source_tab)
         for (r,c),entry in cells.items():
             value=_value(cells,r,c)
             if value is not None:tab.cell(r,c,value)
@@ -39,7 +43,7 @@ def monthly_slot(sheet,cells,shift,old_owner,new_owner):
         sheet['_validated_monthly_slots']={slot['cell']:slot for slot in parsed['slots']}
         book.close()
     slot=sheet['_validated_monthly_slots'].get(shift.source_cell)
-    if (not slot or slot['tab']!=shift.source_tab or slot['starts_at']!=shift.starts_at or slot['ends_at']!=shift.ends_at
+    if (not slot or month_key(slot['tab'])!=month or slot['starts_at']!=shift.starts_at or slot['ends_at']!=shift.ends_at
             or slot['category']!=shift.category or slot['group']!=shift.resident_group
             or source_values(slot,old_owner)['sector']!=shift.sector):
         raise EditorError('Data, horário ou grupo do plantão mudou na origem. Sincronize e confira antes de gravar.')

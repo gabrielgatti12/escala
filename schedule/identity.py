@@ -24,3 +24,15 @@ def operational_residents():
         has_shared=Exists(SharedActivity.objects.filter(residents=OuterRef('pk'),active=True)),
         has_incomplete=Exists(IncompleteActivity.objects.filter(residents=OuterRef('pk'))),
     ).filter(Q(has_shift=True)|Q(has_shared=True)|Q(has_incomplete=True))
+
+
+def roster_groups(at=None):
+    from django.db.models import OuterRef, Subquery
+    from django.db.models.functions import Coalesce
+    from django.utils import timezone
+    from .models import Shift
+    now = at or timezone.now()
+    slots=Shift.objects.filter(active=True,resident_id=OuterRef('pk')).exclude(resident_group='')
+    return operational_residents().annotate(roster_group=Coalesce(
+        Subquery(slots.filter(starts_at__lte=now).order_by('-starts_at','-pk').values('resident_group')[:1]),
+        Subquery(slots.filter(starts_at__gt=now).order_by('starts_at','pk').values('resident_group')[:1])))

@@ -58,6 +58,48 @@ def propose_exchange(user, offered_id, requested_id):
     notify_request_created(exchange)
     return exchange
 
+def transfer_candidates(shift):
+    from .identity import roster_groups
+    groups = ['R1'] if exchange_group(shift) == 'R1' else ['R2', 'R3']
+    return roster_groups(at=shift.starts_at).filter(roster_group__in=groups, is_active=True).exclude(
+        access_account__account__is_active=False).exclude(pk=shift.resident_id)
+
+
+def validate_transfer(shift, giver, taker, now=None):
+    _require_active_resident_ids(giver.pk, taker.pk)
+    if shift.category not in ON_CALL_CATEGORIES or not shift.active or shift.requires_reconciliation:
+        raise ValidationError('Escolha um plantão ativo de cinderela, noturno ou diurno, com a escala conferida.')
+    if shift.starts_at <= (now or timezone.now()):
+        raise ValidationError('Este plantão já começou.')
+    if shift.resident_id != giver.pk or taker.pk == giver.pk:
+        raise ValidationError('O titular do plantão mudou ou é o mesmo residente indicado para assumir.')
+    if not transfer_candidates(shift).filter(pk=taker.pk).exists():
+        raise ValidationError('Confira o ano de quem vai assumir. R1 pode passar para R1. R2 e R3 podem passar entre si.')
+    if Shift.objects.filter(active=True, resident=taker, starts_at__lt=shift.ends_at, ends_at__gt=shift.starts_at).exists():
+        raise ValidationError('Quem vai assumir já tem uma atividade nesse horário.')
+
+
+@transaction.atomic
+def propose_transfer(user, shift_id, giver_id, taker_id):
+    from django.contrib.auth import get_user_model
+    from .reminders import notify_request_created
+    shift = Shift.objects.select_for_update().filter(pk=shift_id).first()
+    if not shift or shift.resident_id != giver_id or user.pk not in (giver_id, taker_id):
+        raise ValidationError('Confira o titular do plantão. Só quem passa ou quem assume pode enviar o pedido.')
+    taker = get_user_model().objects.filter(pk=taker_id).first()
+    if taker is None:
+        raise ValidationError('Selecione o residente que vai assumir.')
+    validate_transfer(shift, shift.resident, taker)
+    initiated_by_receiver = user.pk == taker.pk
+    recipient = shift.resident if initiated_by_receiver else taker
+    if Exchange.objects.filter(offered=shift, requested__isnull=True, status='pending',
+                               proposer_id__in=[user.pk, recipient.pk], recipient_id__in=[user.pk, recipient.pk]).exists():
+        raise ValidationError('Já existe um repasse pendente entre vocês para este plantão. Confira Solicitações.')
+    proposal = Exchange.objects.create(offered=shift, proposer=user, recipient=recipient, initiated_by_receiver=initiated_by_receiver)
+    notify_request_created(proposal)
+    return proposal
+
+
 @transaction.atomic
 def respond_exchange(user, pk, action):
     exchange = Exchange.objects.select_for_update().get(pk=pk)
@@ -69,12 +111,22 @@ def respond_exchange(user, pk, action):
     elif action in ['accept','reject'] and exchange.recipient_id == user.pk:
         if action == 'accept':
             shifts = {s.pk:s for s in Shift.objects.select_for_update().filter(pk__in=[exchange.offered_id,exchange.requested_id]).order_by('pk')}
-            offered, requested = shifts[exchange.offered_id], shifts[exchange.requested_id]
-            validate_pair(offered,requested,exchange.proposer,exchange.recipient)
-            offered.resident_id, requested.resident_id = exchange.recipient_id, exchange.proposer_id
-            offered.wants_exchange = requested.wants_exchange = False
+            # Concurrent approvals for distinct duties can affect the same resident's availability.
+            from django.contrib.auth import get_user_model
+            list(get_user_model().objects.select_for_update().filter(
+                pk__in=[exchange.proposer_id, exchange.recipient_id]).order_by('pk').values_list('pk', flat=True))
+            offered = shifts[exchange.offered_id]
+            if exchange.is_transfer:
+                validate_transfer(offered, exchange.giver, exchange.taker)
+                offered.resident = exchange.taker
+            else:
+                requested = shifts[exchange.requested_id]
+                validate_pair(offered, requested, exchange.proposer, exchange.recipient)
+                offered.resident_id, requested.resident_id = exchange.recipient_id, exchange.proposer_id
+                requested.wants_exchange = False
+                requested.save(update_fields=['resident','wants_exchange'])
+            offered.wants_exchange = False
             offered.save(update_fields=['resident','wants_exchange'])
-            requested.save(update_fields=['resident','wants_exchange'])
             ExchangeTopic.objects.filter(shift_id__in=shifts,closed_at__isnull=True).update(closed_at=timezone.now())
             Exchange.objects.filter(status='pending').exclude(pk=pk).filter(Q(offered_id__in=shifts)|Q(requested_id__in=shifts)).update(status='cancelled',resolved_at=timezone.now())
             from .bundle_integrations import cancel_pending_bundles

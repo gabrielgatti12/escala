@@ -1,4 +1,4 @@
-from schedule import google_editor, sheets_write_views, bundle_views, onboarding, operations
+from schedule import google_editor, sheets_write_views, bundle_views, onboarding, operations, transfer_views
 from django.contrib import admin
 from django.urls import path, include
 from schedule import views, calendar_feeds, notifications, source_actions, exchange_choices
@@ -10,6 +10,8 @@ urlpatterns = [
     path('gestao/',operations.overview,name='operations'),
     path('gestao/acessos/<int:pk>/<str:action>/',operations.review_access,name='review_access'),
     path('gestao/acoes/<str:kind>/<int:pk>/',operations.support_action,name='support_action'),
+    path('repasses/', transfer_views.duties, name='transfer_duties'),
+    path('repasses/<int:pk>/', transfer_views.propose, name='transfer_propose'),
     path('trocas/combinadas/',bundle_views.compose,name='bundle_compose'),
     path('trocas/combinadas/preparar/',bundle_views.prepare,name='bundle_prepare'),
     path('trocas/combinadas/enviar/',bundle_views.confirm,name='bundle_confirm'),

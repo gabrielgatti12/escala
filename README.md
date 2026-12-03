@@ -40,6 +40,8 @@ O ID é o trecho entre `/d/` e `/edit` no link. `SHEET_IDS` aceita IDs separados
 - Cada fonte é sincronizada em uma transação. Falhas preservam a última importação; o trabalhador periódico registra a falha e tenta novamente no próximo intervalo. A interface mostra a última atualização bem-sucedida.
 - As contas são identificadas por nome normalizado com sufixo de hash. Pessoas homônimas ou mudanças de nome exigem mapeamento administrativo; não use contas compartilhadas.
 
+**Repasse de plantão.** No cartão de uma cinderela, noturno, plantão de 24 horas ou diurno de fim de semana, o titular pode selecionar **Repassar** e indicar quem assume. O colega também pode iniciar pelo botão **Assumir**. Em **Solicitações**, a outra pessoa confere o plantão e aceita ou recusa. O aceite transfere somente aquele horário. A escala respeita os grupos R1 e R2/R3 e verifica conflitos de horário. O administrador confere o nome e a célula em **Prévias pendentes** antes de autorizar a gravação no Google Sheets.
+
 O calendário semanal mostra plantões definidos, atividades da dupla ainda pendentes e atividades sem horário. O calendário mensal e a exportação ICS contêm somente plantões definidos. A assinatura privada inclui também as opções futuras de espelho da própria dupla, sinalizadas com “Necessário definir no site” até a divisão ser aceita. Férias, feriados ou exceções não geram plantões por inferência. A fonte mensal inclui plantões diurnos de fins de semana e feriados quando a grade informa explicitamente data, horário e residente; células sem horário não viram plantões trocáveis. A semana do espelho da planilha de exemplo é histórica; use os filtros para consultá-la. Para solicitar trocas são necessários plantões futuros.
 
 ## CSV / Excel tabular alternativo

@@ -28,11 +28,13 @@ def _is_pending_valid(proposal, now):
             or not proposal.proposer.is_active or not proposal.recipient.is_active):
         return False
     # Reuse the same ownership, timing and overlap rules as confirmation.
-    from .services import validate_allocation, validate_pair
+    from .services import validate_allocation, validate_pair, validate_transfer
     try:
         if _request_type(proposal)=='bundle':
             from .bundle_exchanges import review_pending_bundle
             review_pending_bundle(proposal,now=now)
+        elif isinstance(proposal, Exchange) and proposal.is_transfer:
+            validate_transfer(proposal.offered, proposal.giver, proposal.taker, now=now)
         elif isinstance(proposal, Exchange):
             validate_pair(proposal.offered, proposal.requested, proposal.proposer, proposal.recipient, now=now)
         else:
@@ -63,6 +65,10 @@ def _message(proposal):
         return (f'{proposer} propôs uma troca direta de atividades: '
                 f'{len(snapshot.get("offered",[]))} atividade(s) por {len(snapshot.get("requested",[]))} atividade(s). '
                 'Confira as atividades, os horários e a carga horária das duas pessoas antes de aceitar ou recusar.')
+    if isinstance(proposal, Exchange) and proposal.is_transfer:
+        return (f'{proposer} propôs o repasse do plantão de {timezone.localtime(proposal.offered.starts_at):%d/%m às %H:%M}. '
+                f'Quem passa: {proposal.giver.get_full_name() or proposal.giver.username}. '
+                f'Quem assume: {proposal.taker.get_full_name() or proposal.taker.username}.')
     if isinstance(proposal, Exchange):
         offered = proposal.offered
         requested = proposal.requested
@@ -106,7 +112,7 @@ def _request_notice(proposal, now):
         defaults={
             'resident_id': proposal.recipient_id,
             'kind': 'request',
-            'title': 'Nova proposta direta de troca' if _request_type(proposal)=='bundle' else 'Nova solicitação de troca' if isinstance(proposal, Exchange) else 'Nova proposta de divisão',
+            'title': 'Nova proposta direta de troca' if _request_type(proposal)=='bundle' else 'Novo repasse de plantão' if isinstance(proposal, Exchange) and proposal.is_transfer else 'Nova solicitação de troca' if isinstance(proposal, Exchange) else 'Nova proposta de divisão',
             'message': _message(proposal),
             'payload': _payload(proposal, now),
             'link': _request_link(proposal),
@@ -151,7 +157,7 @@ def refresh_request_notifications(now=None):
     now = now or timezone.now()
     counts = {'requests': 0, 'reminders': 0, 'closed': 0}
     valid_keys = set()
-    exchanges = Exchange.objects.filter(status='pending', offered__starts_at__gt=now, requested__starts_at__gt=now).select_related('proposer', 'recipient', 'offered', 'requested')
+    exchanges = Exchange.objects.filter(Q(requested__isnull=True) | Q(requested__starts_at__gt=now), status='pending', offered__starts_at__gt=now).select_related('proposer', 'recipient', 'offered', 'requested')
     allocations = Allocation.objects.filter(Q(parent__isnull=False) | Q(mine__starts_at__gt=now, theirs__starts_at__gt=now), status='pending').select_related('proposer', 'recipient', 'mine', 'theirs').prefetch_related('mine__residents', 'theirs__residents')
     from .models import BundleExchange
     bundles=BundleExchange.objects.filter(status='pending').select_related('proposer','recipient').prefetch_related('items__shift')

@@ -4,8 +4,7 @@ from functools import wraps
 from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Q, OuterRef, Subquery, Count
-from django.db.models.functions import Coalesce
+from django.db.models import Q, Count
 from django.http import HttpResponseForbidden
 from django.shortcuts import render,redirect,get_object_or_404
 from django.utils import timezone
@@ -13,7 +12,7 @@ from django.views.decorators.http import require_GET,require_POST
 from django.contrib.auth.decorators import login_required
 from .models import (AccessRequest,SupportEvent,Shift,Exchange,BundleExchange,Allocation,
                      SheetSource,SheetsWritePreview,SheetsSourceCheck,ResidentAccess)
-from .identity import operational_residents,is_account_enabled
+from .identity import roster_groups,is_account_enabled
 
 
 def admin_only(view):
@@ -25,14 +24,6 @@ def admin_only(view):
         response['Cache-Control']='private, no-store'
         return response
     return wrapped
-
-
-def roster_groups():
-    now=timezone.now()
-    slots=Shift.objects.filter(active=True,resident_id=OuterRef('pk')).exclude(resident_group='')
-    return operational_residents().annotate(roster_group=Coalesce(
-        Subquery(slots.filter(starts_at__lte=now).order_by('-starts_at','-pk').values('resident_group')[:1]),
-        Subquery(slots.filter(starts_at__gt=now).order_by('starts_at','pk').values('resident_group')[:1])))
 
 
 @admin_only
@@ -66,9 +57,9 @@ def overview(request):
         elif kind=='allocation':query=query.select_related('mine','theirs')
         else:query=query.prefetch_related('items__shift')
         for proposal in query.order_by('created_at')[:50]:
-            pending.append({'item':proposal,'kind':kind,'label':label,'late':proposal.created_at<now-timedelta(hours=24)})
+            pending.append({'item':proposal,'kind':kind,'label':'Repasse de plantão' if kind == 'exchange' and proposal.is_transfer else label,'late':proposal.created_at<now-timedelta(hours=24)})
         for proposal in model.exclude(status='pending').select_related('proposer','recipient').order_by('-resolved_at')[:20]:
-            recent.append({'item':proposal,'label':label})
+            recent.append({'item':proposal,'label':'Repasse de plantão' if kind == 'exchange' and proposal.is_transfer else label})
     recent.sort(key=lambda row:row['item'].resolved_at or row['item'].created_at,reverse=True)
     pending.sort(key=lambda row:row['item'].created_at)
     source_filter=request.GET.get('source','')

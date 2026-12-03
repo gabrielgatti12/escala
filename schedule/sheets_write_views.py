@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.db.models import Q
 from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -30,9 +31,8 @@ def pilot(request):
     if source_filter:
         allocations=Allocation.objects.filter(status='accepted', mine__source=source_filter.spreadsheet_id,
             theirs__source=source_filter.spreadsheet_id).select_related('mine','theirs','proposer','recipient').order_by('-pk')[:50]
-        exchanges=Exchange.objects.filter(status='accepted',offered__source=source_filter.spreadsheet_id,
-            requested__source=source_filter.spreadsheet_id,offered__starts_at__gte=start,
-            requested__starts_at__gte=start).select_related('offered','requested','proposer','recipient').order_by('-pk')[:50]
+        exchanges=Exchange.objects.filter(Q(requested__isnull=True) | Q(requested__source=source_filter.spreadsheet_id, requested__starts_at__gte=start),
+            status='accepted',offered__source=source_filter.spreadsheet_id,offered__starts_at__gte=start).select_related('offered','requested','proposer','recipient').order_by('-pk')[:50]
         bundles=BundleExchange.objects.filter(status='accepted',items__shift__source=source_filter.spreadsheet_id,
             items__shift__starts_at__gte=start).select_related('proposer','recipient').prefetch_related('items__shift').distinct().order_by('-pk')[:50]
     previews=SheetsWritePreview.objects.filter(account=request.user).select_related('exchange','bundle','source').order_by('-pk')[:30]

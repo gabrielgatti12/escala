@@ -1,6 +1,6 @@
 """Local index of accepted exchanges awaiting an administrator's Sheets review."""
 from django.core.paginator import Paginator
-from django.db.models import Count, F, Min, OuterRef, Subquery, Value
+from django.db.models import Count, F, Min, OuterRef, Q, Subquery, Value
 from django.utils import timezone
 
 from .models import Allocation, BundleExchange, Exchange, SheetSource, SheetsWritePreview
@@ -12,8 +12,9 @@ def pending_writes(now):
     weekly = sources.filter(format='weekly').values('spreadsheet_id')
     supported = sources.filter(format__in=['weekly', 'cinderelas', 'plantoes']).values('spreadsheet_id')
     singles = Exchange.objects.filter(
-        status='accepted', offered__source__in=supported, requested__source=F('offered__source'),
-        offered__active=True, requested__active=True, offered__starts_at__gt=now, requested__starts_at__gt=now,
+        Q(requested__source=F('offered__source'), requested__active=True, requested__starts_at__gt=now)
+        | Q(requested__isnull=True, offered__source__in=sources.filter(format__in=['plantoes','cinderelas']).values('spreadsheet_id')),
+        status='accepted', offered__source__in=supported, offered__active=True, offered__starts_at__gt=now,
     )
     bundles = BundleExchange.objects.filter(status='accepted').annotate(
         source_count=Count('shifts__source', distinct=True), source_id=Min('shifts__source'),

@@ -20,7 +20,7 @@ from .models import (
     BundleExchange, BundleExchangeItem, Exchange, ExchangeTopic, Notification,
     SheetsEditorConnection, SheetsSourceCheck, SheetsWritePreview, Shift,
 )
-from .sheets_write import TAB, _bundle_snapshot, _decision, _entries, _is_bundle, _matches, _read_source_tabs, _read_name_formats, _slot
+from .sheets_write import TAB, decision_type, _bundle_snapshot, _decision, _entries, _is_bundle, _matches, _read_source_tabs, _read_name_formats, _slot
 
 
 @dataclass
@@ -54,7 +54,7 @@ def _validate_local(preview, decision, entries, *, reverted=False):
     if (preview.state != ('reverted' if reverted else 'done')
             or decision.status != ('reverted' if reverted else 'accepted') or not decision.resolved_at
             or not isinstance(plan, dict) or plan.get('exchange') != decision.pk
-            or plan.get('decision_type', 'single') != ('bundle' if _is_bundle(decision) else 'single')
+            or plan.get('decision_type', 'single') != decision_type(decision)
             or plan.get('spreadsheet_id') != preview.source.spreadsheet_id
             or preview.source.format not in ['weekly','plantoes','cinderelas'] or not preview.source.enabled):
         raise EditorError('A troca ou sua fonte mudou desde o envio confirmado. Confira a divergência.')

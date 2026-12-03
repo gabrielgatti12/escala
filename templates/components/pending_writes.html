@@ -1,11 +1,12 @@
 <section class="panel ops-panel" id="previas-pendentes">
   <h2>Prévias pendentes <span class="badge gray">{{ write_queue.paginator.count }}</span></h2>
-  <p>Trocas e divisões aceitas pelos dois residentes que aguardam conferência para gravação no Google. Inclui todas as turmas. Cada prévia reúne atividades de um mesmo arquivo.</p>
+  <p>Trocas, repasses e divisões aceitas pelos dois residentes que aguardam conferência para gravação no Google. Inclui todas as turmas. Cada prévia reúne atividades de um mesmo arquivo.</p>
   {% for row in write_queue %}
     <article class="ops-row">
-      <strong>{% if row.kind == 'allocation' %}Divisão da dupla{% elif row.kind == 'bundle' %}Troca de conjunto{% else %}Troca individual{% endif %} #{{ row.pk }}</strong>
-      <p>{{ row.decision.proposer.get_full_name|default:row.decision.proposer.username }} ↔ {{ row.decision.recipient.get_full_name|default:row.decision.recipient.username }} · Aceita em {{ row.resolved_at|date:'d/m/Y H:i' }}</p>
-      {% if row.kind == 'exchange' %}
+      <strong>{% if row.decision.is_transfer %}Repasse de plantão{% elif row.kind == 'allocation' %}Divisão da dupla{% elif row.kind == 'bundle' %}Troca de conjunto{% else %}Troca individual{% endif %} #{{ row.pk }}</strong>
+      <p>{{ row.decision.proposer.get_full_name|default:row.decision.proposer.username }} {% if row.decision.is_transfer %}e{% else %}↔{% endif %} {{ row.decision.recipient.get_full_name|default:row.decision.recipient.username }} · Aceita em {{ row.resolved_at|date:'d/m/Y H:i' }}</p>
+      {% if row.decision.is_transfer %}<p>{{ row.decision.offered.starts_at|date:'d/m H:i' }} · {{ row.decision.offered.display_sector }} · {{ row.decision.giver.get_full_name|default:row.decision.giver.username }} → {{ row.decision.taker.get_full_name|default:row.decision.taker.username }}</p>
+      {% elif row.kind == 'exchange' %}
         <p>{{ row.decision.offered.starts_at|date:'d/m H:i' }} · {{ row.decision.offered.display_sector }} ↔ {{ row.decision.requested.starts_at|date:'d/m H:i' }} · {{ row.decision.requested.display_sector }}</p>
       {% elif row.kind == 'allocation' %}
         {% if row.decision.parent_id %}<p>Complemento da divisão #{{ row.decision.parent_id }}</p>{% else %}

@@ -47,7 +47,8 @@ class Shift(models.Model):
         return f'{self.resident.get_full_name() or self.resident.username} · {timezone.localtime(self.starts_at):%d/%m %H:%M} · {self.display_sector}'
 class Exchange(models.Model):
     offered = models.ForeignKey(Shift,on_delete=models.PROTECT,related_name='offers')
-    requested = models.ForeignKey(Shift,on_delete=models.PROTECT,related_name='requests')
+    requested = models.ForeignKey(Shift,on_delete=models.PROTECT,related_name='requests', null=True, blank=True)
+    initiated_by_receiver = models.BooleanField(default=False)
     proposer = models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.PROTECT,related_name='proposals')
     recipient = models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.PROTECT,related_name='received_proposals')
     status = models.CharField(max_length=12,choices=[('pending','Aguardando confirmação'),('accepted','Aceita'),('rejected','Recusada'),('cancelled','Cancelada'),('reverted','Desfeita na planilha')],default='pending')
@@ -55,10 +56,28 @@ class Exchange(models.Model):
     resolved_at = models.DateTimeField(null=True,blank=True)
     source_reverted_at = models.DateTimeField(null=True,blank=True)
     @property
+    def is_transfer(self):
+        return self.requested_id is None
+
+    @property
+    def giver(self):
+        return self.recipient if self.initiated_by_receiver else self.proposer
+
+    @property
+    def taker(self):
+        return self.proposer if self.initiated_by_receiver else self.recipient
+
+    @property
     def is_expired(self):
-        return self.status=='pending' and min(self.offered.starts_at,self.requested.starts_at)<=timezone.now()
+        if self.status != 'pending':
+            return False
+        first_start = self.offered.starts_at if self.is_transfer else min(self.offered.starts_at, self.requested.starts_at)
+        return first_start <= timezone.now()
+
     class Meta:
         ordering = ['-created_at']
+        constraints = [models.CheckConstraint(condition=models.Q(initiated_by_receiver=False) | models.Q(requested__isnull=True),
+                                              name='only_transfer_initiated_by_receiver')]
 
 class RotationActivity(models.Model):
     external_id = models.CharField(max_length=120,unique=True)
@@ -305,6 +324,8 @@ class SheetsWritePreview(models.Model):
 
     @property
     def decision_label(self):
+        if self.exchange_id and self.plan.get('decision_type') == 'transfer':
+            return f'Repasse #{self.exchange_id}'
         if self.allocation_id:
             return f'Divisão da dupla #{self.allocation_id}'
         return f'Troca de conjunto #{self.bundle_id}' if self.bundle_id else f'Troca #{self.exchange_id}'

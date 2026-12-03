@@ -40,7 +40,15 @@ def _is_bundle(exchange):
     return isinstance(exchange,BundleExchange)
 
 
+def decision_type(exchange):
+    if _is_bundle(exchange):
+        return 'bundle'
+    return 'transfer' if exchange.is_transfer else 'single'
+
+
 def _entries(exchange):
+    if isinstance(exchange, Exchange) and exchange.is_transfer:
+        return [(exchange.offered, exchange.giver, exchange.taker, 'transfer')]
     if not _is_bundle(exchange):
         return [(exchange.offered,exchange.proposer,exchange.recipient,'offered'),
                 (exchange.requested,exchange.recipient,exchange.proposer,'requested')]
@@ -105,7 +113,10 @@ def _eligible(exchange,account):
     source=SheetSource.objects.filter(spreadsheet_id=next(iter(source_ids)),enabled=True,format__in=['weekly','plantoes','cinderelas']).first()
     if not source:raise EditorError('A fonte desta troca está desativada ou não tem formato de escrita reconhecido.')
     if _is_bundle(exchange) and source.format!='weekly':raise EditorError('Conjuntos são permitidos apenas para estágios semanais.')
-    if not _is_bundle(exchange):
+    if isinstance(exchange, Exchange) and exchange.is_transfer:
+        if source.format not in ('plantoes', 'cinderelas') or exchange.offered.category not in ('cinderela', 'night', 'weekend'):
+            raise EditorError('Só é possível gravar repasses de plantões da escala mensal.')
+    elif not _is_bundle(exchange):
         first,second=entries[0][0],entries[1][0]
         if first.category!=second.category:raise EditorError('Os plantões precisam ser do mesmo tipo.')
         if first.category!='regular' and not (first.resident_group==second.resident_group=='R1' or {first.resident_group,second.resident_group}<={'R2','R3'}):
@@ -468,13 +479,18 @@ def make_plan(exchange,session,account):
         for item,old_owner,_,_ in slots:
             canonical.setdefault(old_owner.pk,item['name'])
     result={'spreadsheet_id':source.spreadsheet_id,'sheet_id':sheet['properties']['sheetId'],
-            'exchange':exchange.pk,'decision_type':'bundle' if _is_bundle(exchange) else 'single',
+            'exchange':exchange.pk,'decision_type':decision_type(exchange),
             'connection':connection.connected_at.isoformat(),'email':connection.email,
             'already_applied':already,'cells':[], 'summary':[],'app_state':_app_state(exchange)}
     if _is_bundle(exchange):result['bundle_fingerprint']=exchange.fingerprint
     for (item,old_owner,new_owner,side),entry in zip(slots,entries):
         tab=entry[0].source_tab
-        desired=item['name'] if already else canonical[new_owner.pk]
+        if already:
+            desired = item['name']
+        elif side == 'transfer':
+            desired = item['new_label']
+        else:
+            desired = canonical[new_owner.pk]
         result['summary'].append({'date':item['date'],'sector':item['sector'],'before':item['name'],'after':desired,'side':side})
         for cell in item['cells']:
             result['cells'].append({**cell,'new_name':desired,'sheet_id':books[tab][0]['properties']['sheetId'],'tab':books[tab][0]['properties']['title']})

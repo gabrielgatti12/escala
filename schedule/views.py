@@ -78,7 +78,7 @@ def dashboard(request,account_form=None):
     from .models import BundleExchange
     bundles=BundleExchange.objects.filter(Q(proposer=person)|Q(recipient=person)).select_related('proposer','recipient')
     pending_bundles=bundles.filter(status='pending').exclude(items__shift__starts_at__lte=now).exclude(items__shift__active=False)
-    pending_exchanges=exchanges.filter(status='pending',offered__starts_at__gt=now,requested__starts_at__gt=now)
+    pending_exchanges=exchanges.filter(Q(requested__isnull=True) | Q(requested__starts_at__gt=now),status='pending',offered__starts_at__gt=now)
     pending_allocations=allocations.filter(Q(parent__isnull=False) | Q(mine__starts_at__gt=now,theirs__starts_at__gt=now),status='pending')
     exchange_counts=pending_exchanges.aggregate(total=Count('pk'),received=Count('pk',filter=Q(recipient=person)),sent=Count('pk',filter=Q(proposer=person)))
     allocation_counts=pending_allocations.aggregate(total=Count('pk'),received=Count('pk',filter=Q(recipient=person)),sent=Count('pk',filter=Q(proposer=person)))

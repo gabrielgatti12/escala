@@ -194,3 +194,30 @@ class MonthlyWriteTests(TestCase):
         with self.assertRaisesMessage(EditorError, 'não foi encontrada'):
             preview_exchange(self.admin, self.exchange.pk)
         self.assertFalse(any(method == 'POST' for method, _ in self.google.calls))
+
+    def test_one_way_transfer_reviews_and_writes_only_one_cell_and_can_be_reconciled(self):
+        from .services import propose_transfer
+        from .write_queue import pending_writes
+        sync_plantoes(self.book, self.source.spreadsheet_id)
+        duty = Shift.objects.get(source=self.source.spreadsheet_id, resident=self.a)
+        proposal = propose_transfer(self.b, duty.pk, self.a.pk, self.b.pk)
+        respond_exchange(self.a, proposal.pk, 'accept')
+        self.assertTrue(any(row['pk'] == proposal.pk and row['kind'] == 'exchange'
+                            for row in pending_writes(timezone.now())))
+        sync_plantoes(self.book, self.source.spreadsheet_id)
+        duty.refresh_from_db()
+        self.assertEqual(duty.resident, self.b)
+        preview = preview_exchange(self.admin, proposal.pk)
+        self.assertEqual(preview.plan['decision_type'], 'transfer')
+        self.assertEqual([(cell['tab'], cell['address']) for cell in preview.plan['cells']], [('JANEIRO2035', 'C4')])
+        self.assertFalse(any(method == 'POST' for method, _ in self.google.calls))
+        self.assertEqual(apply_preview(self.admin, preview.pk).state, 'done')
+        writes = [params['json']['requests'] for method, params in self.google.calls if method == 'POST']
+        self.assertEqual([len(batch) for batch in writes], [1])
+        cell = self.google.cell('JANEIRO2035', 3, 2)
+        self.assertEqual(cell['effectiveValue'], {'stringValue': 'Pessoa Dois'})
+        self.assertEqual(cell['userEnteredFormat']['textFormat']['foregroundColorStyle'], {'rgbColor': BLUE_COLOR})
+        cell['effectiveValue'] = {'stringValue': 'Pessoa Um'}
+        self.assertEqual(reconcile_confirmed_writes(self.admin).reverted, 1)
+        duty.refresh_from_db()
+        self.assertEqual(duty.resident, self.a)

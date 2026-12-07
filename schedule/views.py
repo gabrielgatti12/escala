@@ -71,7 +71,7 @@ def dashboard(request,account_form=None):
         for offset in range(7):
             day=week_start+timedelta(days=offset)
             shifts=grouped.get(day,[]);unassigned=pending.get(day,[]);no_time=missing.get(day,[])
-            days.append({'date':day,'shifts':shifts,'shared':unassigned,'incomplete':no_time,'today':day==today,'weekend':offset>4,'count':len(shifts)+len(unassigned)+len(no_time)})
+            days.append({'date':day,'shifts':shifts,'shared':unassigned,'incomplete':no_time,'today':day==today,'weekend':offset>4,'has_regular':any(s.category=='regular' and s.starts_at>now and not s.requires_reconciliation for s in shifts),'count':len(shifts)+len(unassigned)+len(no_time)})
     residents=operational_residents().filter(is_active=True).order_by('first_name','username') if tab=='week' or request.user.is_superuser else []
     exchanges=Exchange.objects.filter(Q(proposer=person)|Q(recipient=person)).select_related('offered','requested','proposer','recipient')
     allocations=Allocation.objects.filter(Q(proposer=person)|Q(recipient=person)).select_related('mine','theirs','proposer','recipient','mine_follow_up','theirs_follow_up').order_by('-created_at')

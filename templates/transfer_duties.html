@@ -3,7 +3,7 @@
 <div class="page-heading"><div><h1>Repasse de plantão</h1><p class="muted">Escolha o plantão que você quer passar ou assumir.</p></div></div>
 <section class="panel account-form">
 <form method="get"><label class="field-label">Dia do plantão<input type="date" name="dia" value="{{ day|date:'Y-m-d' }}" required></label><button class="button secondary">Buscar plantões</button></form>
-{% for shift in shifts %}<article class="request-row"><div><strong>{{ shift.starts_at|date:'H:i' }}–{{ shift.ends_at|date:'H:i' }}{% if shift.ends_at|date:'d/m' != shift.starts_at|date:'d/m' %} (+1 dia){% endif %} · {{ shift.display_sector }}</strong><p>{{ shift.resident.get_full_name|default:shift.resident.username }}</p></div><a class="button secondary" href="{% url 'transfer_propose' shift.pk %}">Selecionar</a></article>
-{% empty %}<p>Nenhum plantão disponível para repasse nesta data.</p>{% endfor %}
+{% for shift in shifts %}<article class="request-row"><div><strong>{{ shift.starts_at|date:'H:i' }}–{{ shift.ends_at|date:'H:i' }}{% if shift.ends_at|date:'d/m' != shift.starts_at|date:'d/m' %} (+1 dia){% endif %} · {{ shift.display_sector }}</strong><p>{{ shift.resident.get_full_name|default:shift.resident.username }}</p></div>{% if shift.starts_at <= now %}<span class="badge gray">Já iniciado</span>{% elif shift.requires_reconciliation %}<span class="badge amber">Aguardando conferência da planilha</span>{% else %}<a class="button secondary" href="{% url 'transfer_propose' shift.pk %}">{% if shift.resident_id == person.pk %}Repassar{% else %}Assumir{% endif %}</a>{% endif %}</article>
+{% empty %}<p>Nenhum plantão importado para esta data.</p>{% endfor %}
 </section>
 {% endblock %}

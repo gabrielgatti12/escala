@@ -15,20 +15,21 @@ from django.views.decorators.http import require_GET, require_POST
 from .bundle_exchanges import review_bundle, review_pending_bundle, propose_bundle, respond_bundle
 from .identity import resident_for_account
 from .models import BundleExchange, Shift
+from .services import ON_CALL_CATEGORIES
 
 SALT='schedule.bundle-reviewed-proposal'
 
 
 def recipients(person):
-    future=Shift.objects.filter(resident_id=OuterRef('pk'),active=True,category='regular',starts_at__gt=timezone.now())
-    return get_user_model().objects.filter(is_active=True).exclude(pk=person.pk).annotate(has_stages=Exists(future)).filter(has_stages=True).order_by('first_name','username')
+    future=Shift.objects.filter(resident_id=OuterRef('pk'),active=True,starts_at__gt=timezone.now())
+    return get_user_model().objects.filter(is_active=True).exclude(pk=person.pk).annotate(has_shifts=Exists(future)).filter(has_shifts=True).order_by('first_name','username')
 
 
 class PickForm(forms.Form):
     recipient=forms.ModelChoiceField(queryset=get_user_model().objects.none(),label='Enviar diretamente para',empty_label='Escolha o residente')
-    offered_day=forms.DateField(label='Dia dos meus estágios',widget=forms.DateInput(attrs={'type':'date'},format='%Y-%m-%d'))
-    requested_day=forms.DateField(label='Dia dos estágios do colega',widget=forms.DateInput(attrs={'type':'date'},format='%Y-%m-%d'))
-    mode=forms.ChoiceField(label='O que trocar',choices=[('day','Dia inteiro de estágios'),('selected','Só as atividades que eu escolher')])
+    offered_day=forms.DateField(label='Dia na minha escala',widget=forms.DateInput(attrs={'type':'date'},format='%Y-%m-%d'))
+    requested_day=forms.DateField(label='Dia na escala do colega',widget=forms.DateInput(attrs={'type':'date'},format='%Y-%m-%d'))
+    mode=forms.ChoiceField(label='Para troca de estágios',choices=[('day','Dia inteiro de estágios'),('selected','Só as atividades que eu escolher')])
 
     def __init__(self,*args,person,**kwargs):
         super().__init__(*args,**kwargs)
@@ -58,8 +59,23 @@ def _initial(request,person):
 
 
 def _pick_page(request,form,offered=None,requested=None):
-    return render(request,'bundle_compose.html',{'tab':'requests','form':form,'offered':offered or [],'requested':requested or [],
-        'loaded':form.is_bound and form.is_valid(),'now':timezone.now(),'resident_user':resident_for_account(request.user)})
+    person = resident_for_account(request.user)
+    loaded = form.is_bound and form.is_valid()
+    own_duties, other_duties = [], []
+    now = timezone.now()
+    if loaded:
+        data = form.cleaned_data
+        sides = Q(resident=person, starts_at__date=data['offered_day']) | Q(
+            resident=data['recipient'], starts_at__date=data['requested_day'])
+        duties = Shift.objects.filter(sides, active=True, category__in=ON_CALL_CATEGORIES,
+                                      starts_at__gt=now).select_related('resident').order_by('starts_at', 'pk')
+        for duty in duties:
+            (own_duties if duty.resident_id == person.pk else other_duties).append(duty)
+    return render(request, 'bundle_compose.html', {
+        'tab': 'requests', 'form': form, 'offered': offered or [], 'requested': requested or [],
+        'loaded': loaded, 'now': now, 'resident_user': person,
+        'own_duties': own_duties, 'other_duties': other_duties,
+    })
 
 
 @login_required

@@ -1,0 +1,9 @@
+<div><h3>{{ person.get_full_name|default:person.username }} · {{ day|date:'d/m/Y' }}</h3>
+{% for duty in duties %}
+<article class="request-row">
+  <div><strong>{{ duty.display_sector }}</strong><p>{{ duty.starts_at|date:'H:i' }}–{{ duty.ends_at|date:'H:i' }}{% if duty.starts_at|date:'Y-m-d' != duty.ends_at|date:'Y-m-d' %} (dia seguinte){% endif %}</p></div>
+  {% if duty.requires_reconciliation %}<span class="badge amber">Aguardando conferência da planilha</span>
+  {% else %}<a class="button secondary" href="{% url 'transfer_propose' duty.pk %}{% if own %}?colega={{ form.cleaned_data.recipient.pk }}{% endif %}">{% if own %}Repassar{% else %}Assumir{% endif %}</a>{% endif %}
+</article>
+{% empty %}<p>Sem plantão futuro neste dia.</p>{% endfor %}
+</div>

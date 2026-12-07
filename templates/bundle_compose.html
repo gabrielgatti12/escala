@@ -1,10 +1,27 @@
 {% extends 'base.html' %}
 {% block content %}
 <div class="page-heading"><div><div class="eyebrow">DIRETO PARA O RESIDENTE</div><h1>Trocar dia ou estágios</h1><p>Envie uma proposta privada, sem publicar no mural. O colega confere e aceita em Solicitações.</p></div><a class="button secondary" href="/?tab=requests">Minhas solicitações</a></div>
-<section class="panel bundle-panel"><h2>1. Escolha o colega e os dias</h2><p>Você pode oferecer dois estágios por um só, como PR + CC Leonardo por Pré-Operatório. O dia inteiro inclui todos os estágios definidos; plantões continuam no fluxo de troca individual.</p>
+<section class="panel bundle-panel"><h2>1. Escolha o colega e os dias</h2><p>Você pode oferecer dois estágios por um só, como PR + CC Leonardo por Pré-Operatório. Para passar um plantão, você também pode <a href="{% url 'transfer_duties' %}">buscá-lo pela data</a>.</p>
 <form method="get" action="{% url 'bundle_compose' %}"><input type="hidden" name="load" value="1"><div class="bundle-fields">{% for field in form %}<label class="field-label">{{ field.label }}{{ field }}{{ field.errors }}</label>{% endfor %}</div><button class="button secondary">Carregar atividades dos dias</button></form>
 </section>
 {% if loaded %}
+{% if own_duties or other_duties %}
+<section class="panel bundle-panel"><h2>Plantões nas datas escolhidas</h2>
+<p>Para passar um único plantão, selecione <strong>Repassar</strong> ou <strong>Assumir</strong>. O outro residente recebe o pedido em Solicitações.</p>
+<div class="bundle-columns">
+{% include 'components/duties_for_resident.html' with duties=own_duties person=resident_user day=form.cleaned_data.offered_day own=True %}
+{% include 'components/duties_for_resident.html' with duties=other_duties person=form.cleaned_data.recipient day=form.cleaned_data.requested_day own=False %}
+</div>
+{% if own_duties and other_duties %}
+<form method="post" action="{% url 'propose' %}">{% csrf_token %}
+<h3>Trocar um plantão pelo outro</h3>
+<div class="bundle-fields">
+<label class="field-label">Meu plantão<select required name="offered"><option value="">Escolha o plantão</option>{% for duty in own_duties %}<option value="{{ duty.pk }}" {% if duty.requires_reconciliation %}disabled{% endif %}>{{ duty }}</option>{% endfor %}</select></label>
+<label class="field-label">Plantão do colega<select required name="requested"><option value="">Escolha o plantão</option>{% for duty in other_duties %}<option value="{{ duty.pk }}" {% if duty.requires_reconciliation %}disabled{% endif %}>{{ duty }}</option>{% endfor %}</select></label>
+</div><button class="button secondary">Propor troca dos dois plantões</button></form>
+{% endif %}</section>
+{% endif %}
+{% if offered or requested or not own_duties and not other_duties %}
 <section class="panel bundle-panel"><h2>2. Confira o que será trocado</h2>
 <form method="post" action="{% url 'bundle_prepare' %}">{% csrf_token %}
 <input type="hidden" name="recipient" value="{{ form.cleaned_data.recipient.pk }}"><input type="hidden" name="offered_day" value="{{ form.cleaned_data.offered_day|date:'Y-m-d' }}"><input type="hidden" name="requested_day" value="{{ form.cleaned_data.requested_day|date:'Y-m-d' }}"><input type="hidden" name="mode" value="{{ form.cleaned_data.mode }}">
@@ -15,5 +32,6 @@
 </div>
 <button class="button primary" {% if not offered or not requested %}disabled{% endif %}>Conferir horários e carga antes de propor</button>
 </form></section>
+{% endif %}
 {% endif %}
 {% endblock %}

@@ -15,15 +15,16 @@ from .services import ON_CALL_CATEGORIES, propose_transfer, transfer_candidates
 @login_required
 @require_GET
 def duties(request):
-    upcoming = Shift.objects.filter(category__in=ON_CALL_CATEGORIES, active=True,
-                                    requires_reconciliation=False, starts_at__gt=timezone.now())
+    now = timezone.now()
+    active = Shift.objects.filter(category__in=ON_CALL_CATEGORIES, active=True)
     try:
         day = date.fromisoformat(request.GET.get('dia', ''))
     except ValueError:
-        first = upcoming.order_by('starts_at').values_list('starts_at', flat=True).first()
+        first = active.filter(requires_reconciliation=False, starts_at__gt=now).order_by('starts_at').values_list('starts_at', flat=True).first()
         day = timezone.localdate(first)
-    shifts = upcoming.filter(starts_at__date=day).select_related('resident').order_by('starts_at', 'sector', 'pk')
-    return render(request, 'transfer_duties.html', {'day': day, 'shifts': shifts, 'tab': 'requests'})
+    shifts = active.filter(starts_at__date=day).select_related('resident').order_by('starts_at', 'sector', 'pk')
+    return render(request, 'transfer_duties.html', {'day': day, 'shifts': shifts, 'tab': 'requests', 'now': now,
+                                                   'person': resident_for_account(request.user)})
 
 
 @login_required
@@ -51,4 +52,5 @@ def propose(request, pk):
         except ValidationError:
             available = False
     return render(request, 'transfer_propose.html', {'shift': shift, 'person': person, 'available': available,
-                                                    'candidates': candidates, 'tab': 'requests'})
+                                                    'candidates': candidates, 'selected_taker': request.GET.get('colega'),
+                                                    'tab': 'requests'})

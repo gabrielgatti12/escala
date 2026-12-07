@@ -4,7 +4,7 @@
 <section class="panel account-form">
 <p>Quem passa · <strong>{{ shift.resident.get_full_name|default:shift.resident.username }}</strong></p>
 {% if available %}<form method="post">{% csrf_token %}<input type="hidden" name="giver" value="{{ shift.resident_id }}">
-{% if person.pk == shift.resident_id %}<label class="field-label">Quem assume<select name="taker" required><option value="">Escolha o residente</option>{% for candidate in candidates %}<option value="{{ candidate.pk }}">{{ candidate.get_full_name|default:candidate.username }} · {{ candidate.roster_group }}</option>{% endfor %}</select></label>
+{% if person.pk == shift.resident_id %}<label class="field-label">Quem assume<select name="taker" required><option value="">Escolha o residente</option>{% for candidate in candidates %}<option value="{{ candidate.pk }}"{% if candidate.pk|stringformat:"s" == selected_taker %} selected{% endif %}>{{ candidate.get_full_name|default:candidate.username }} · {{ candidate.roster_group }}</option>{% endfor %}</select></label>
 {% else %}<input type="hidden" name="taker" value="{{ person.pk }}"><p>Quem assume · <strong>{{ person.get_full_name|default:person.username }}</strong></p>{% endif %}
 <p>Ao enviar, você concorda com o repasse. O plantão muda de titular quando o outro residente aceitar.</p><button class="button primary">Enviar pedido de repasse</button></form>
 {% else %}<p>Repasse indisponível. Confira o horário, o grupo do residente e a situação do plantão na escala.</p>{% endif %}

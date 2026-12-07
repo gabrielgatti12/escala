@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -105,3 +105,49 @@ class DutyTransferTests(TestCase):
         self.assertEqual(competitor.status, 'cancelled')
         self.night.refresh_from_db()
         self.assertEqual(self.night.resident, self.b)
+
+    def test_weekend_only_residents_found_on_two_dates_and_can_request_transfer(self):
+        day = timezone.localdate(self.day)
+        saturday = day + timedelta(days=(5 - day.weekday()) % 7 + 7)
+        start = timezone.make_aware(datetime.combine(saturday, time(8)))
+        own = self.slot(self.a, start, 'weekend', 'R2')
+        other = self.slot(self.b, start + timedelta(days=1), 'weekend', 'R3')
+        data = {'load': '1', 'mode': 'day', 'recipient': self.b.pk, 'offered_day': saturday.isoformat(),
+                'requested_day': (saturday + timedelta(days=1)).isoformat()}
+        self.client.force_login(self.a)
+        week = self.client.get('/', {'week': saturday.isoformat()})
+        self.assertContains(week, reverse('transfer_propose', args=[own.pk]))
+        self.assertNotContains(week, 'Trocar os estágios do dia')
+        response = self.client.get(reverse('bundle_compose'), data)
+        self.assertEqual(response.context['own_duties'], [own])
+        self.assertEqual(response.context['other_duties'], [other])
+        self.assertNotContains(response, 'Nenhum estágio definido neste dia')
+        self.assertContains(response, 'Trocar um plantão pelo outro')
+        url = reverse('transfer_propose', args=[own.pk]) + f'?colega={self.b.pk}'
+        self.assertContains(response, url)
+        self.assertContains(self.client.get(url), f'value="{self.b.pk}" selected')
+        self.assertContains(response, reverse('transfer_propose', args=[other.pk]))
+        self.client.post(url, {'giver': self.a.pk, 'taker': self.b.pk})
+        proposal = Exchange.objects.get()
+        self.assertTrue(proposal.is_transfer)
+        self.assertEqual(proposal.offered, own)
+        self.assertEqual(proposal.status, 'pending')
+
+    def test_resident_can_assume_when_their_day_is_empty(self):
+        self.client.force_login(self.b)
+        day = timezone.localdate(self.night.starts_at).isoformat()
+        data = {'load': '1', 'mode': 'day', 'recipient': self.a.pk, 'offered_day': day, 'requested_day': day}
+        response = self.client.get(reverse('bundle_compose'), data)
+        self.assertContains(response, self.url)
+        self.assertNotContains(response, 'Propor troca dos dois plantões')
+        self.assertNotContains(response, 'Nenhum estágio definido neste dia')
+        self.assertEqual(self.client.post(self.url, {'giver':self.a.pk, 'taker':self.b.pk}).status_code, 302)
+        self.assertTrue(Exchange.objects.get().initiated_by_receiver)
+
+    def test_duty_awaiting_review_visible_without_action(self):
+        Shift.objects.filter(pk=self.night.pk).update(requires_reconciliation=True)
+        self.client.force_login(self.a)
+        day = timezone.localdate(self.night.starts_at).isoformat()
+        response = self.client.get(reverse('transfer_duties'), {'dia': day})
+        self.assertContains(response, 'Aguardando conferência da planilha')
+        self.assertNotContains(response, self.url)

@@ -124,6 +124,23 @@ class OvernightWeekendExchangeTests(TestCase):
                     respond_exchange(self.b,proposal.pk,'accept')
                 self.assert_owners(offered,requested)
 
+    def test_reports_each_affected_resident_and_allows_back_to_back_duties(self):
+        offered, requested = self.pair('night')
+        blockers = []
+        for person, incoming in ((self.a, requested), (self.b, offered)):
+            blockers.append(Shift.objects.create(
+                external_id=f'overlap-{person.pk}', resident=person, sector=f'Cobertura {person.username}',
+                starts_at=incoming.ends_at - timedelta(minutes=5), ends_at=incoming.ends_at + timedelta(hours=1),
+            ))
+        with self.assertRaises(ValidationError) as result:
+            propose_exchange(self.a, offered.pk, requested.pk)
+        for blocker in blockers:
+            self.assertIn(blocker.sector, result.exception.messages[0])
+            blocker.starts_at += timedelta(minutes=5)
+            blocker.save(update_fields=['starts_at'])
+        proposal = propose_exchange(self.a, offered.pk, requested.pk)
+        self.assertEqual(respond_exchange(self.b, proposal.pk, 'accept').status, 'accepted')
+
     def test_regular_duty_conflict_blocks_incoming_night_or_weekend(self):
         for category in ['night','weekend']:
             with self.subTest(category=category):
@@ -133,6 +150,13 @@ class OvernightWeekendExchangeTests(TestCase):
                     starts_at=requested.starts_at, ends_at=requested.starts_at+timedelta(hours=1),
                     sector='Atividade regular',
                 )
-                with self.assertRaisesMessage(ValidationError,'conflito de horários'):
+                with self.assertRaisesMessage(ValidationError,'conflito de horários') as result:
                     propose_exchange(self.a,offered.pk,requested.pk)
+                message = result.exception.messages[0]
+                self.assertIn(self.a.username, message)
+                self.assertIn(requested.display_sector, message)
+                self.assertIn('Atividade regular', message)
+                for moment in (requested.starts_at, requested.ends_at):
+                    self.assertIn(timezone.localtime(moment).strftime('%H:%M'), message)
+                    self.assertIn(timezone.localdate(moment).strftime('%d/%m/%Y'), message)
                 self.assert_owners(offered,requested)

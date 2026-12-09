@@ -23,6 +23,22 @@ def exchange_group(shift):
         raise ValidationError('Ano do residente não definido para o plantão. Confira a planilha de origem antes de solicitar uma troca.')
     return group
 
+def _shift_interval(shift):
+    start = timezone.localtime(shift.starts_at)
+    end = timezone.localtime(shift.ends_at)
+    end_label = end.strftime('%H:%M' if start.date() == end.date() else '%d/%m/%Y %H:%M')
+    return f'{shift.display_sector} ({start:%d/%m/%Y %H:%M}–{end_label})'
+
+
+def _overlap_message(resident, incoming, *, excluded_ids=()):
+    conflict = Shift.objects.filter(
+        resident=resident, active=True, starts_at__lt=incoming.ends_at, ends_at__gt=incoming.starts_at,
+    ).exclude(pk__in=excluded_ids).order_by('starts_at', 'pk').first()
+    if conflict is not None:
+        name = resident.get_full_name() or resident.username
+        return f'{name} assumiria {_shift_interval(incoming)} e já está em {_shift_interval(conflict)} nesse horário.'
+
+
 def validate_pair(offered, requested, proposer, recipient, now=None):
     _require_active_resident_ids(proposer.pk,recipient.pk)
     if not offered.active or not requested.active:
@@ -39,9 +55,13 @@ def validate_pair(offered, requested, proposer, recipient, now=None):
         raise ValidationError('Plantões de R1 só podem ser trocados entre R1. R2 e R3 podem trocar entre si.')
     if min(offered.starts_at, requested.starts_at) <= (now or timezone.now()):
         raise ValidationError('Só é possível trocar plantões futuros.')
+    conflicts = []
     for resident, incoming in [(proposer, requested), (recipient, offered)]:
-        if Shift.objects.filter(active=True,resident=resident,starts_at__lt=incoming.ends_at,ends_at__gt=incoming.starts_at).exclude(pk__in=[offered.pk,requested.pk]).exists():
-            raise ValidationError('A troca causaria conflito de horários.')
+        message = _overlap_message(resident, incoming, excluded_ids=(offered.pk, requested.pk))
+        if message:
+            conflicts.append(message)
+    if conflicts:
+        raise ValidationError('A troca causaria conflito de horários. ' + ' '.join(conflicts))
 
 @transaction.atomic
 def propose_exchange(user, offered_id, requested_id):
@@ -75,8 +95,9 @@ def validate_transfer(shift, giver, taker, now=None):
         raise ValidationError('O titular do plantão mudou ou é o mesmo residente indicado para assumir.')
     if not transfer_candidates(shift).filter(pk=taker.pk).exists():
         raise ValidationError('Confira o ano de quem vai assumir. R1 pode passar para R1. R2 e R3 podem passar entre si.')
-    if Shift.objects.filter(active=True, resident=taker, starts_at__lt=shift.ends_at, ends_at__gt=shift.starts_at).exists():
-        raise ValidationError('Quem vai assumir já tem uma atividade nesse horário.')
+    conflict = _overlap_message(taker, shift)
+    if conflict:
+        raise ValidationError('O repasse causaria conflito de horários. ' + conflict)
 
 
 @transaction.atomic

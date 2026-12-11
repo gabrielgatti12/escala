@@ -73,8 +73,7 @@ class DutyTransferTests(TestCase):
     def test_accept_rechecks_overlapping_overnight_activity_and_changed_owner(self):
         proposal = propose_transfer(self.a, self.night.pk, self.a.pk, self.b.pk)
         conflict = self.slot(self.b, self.night.ends_at - timedelta(minutes=15), 'regular', '')
-        with self.assertRaisesMessage(ValidationError, 'nesse horário'):
-            respond_exchange(self.b, proposal.pk, 'accept')
+        self.assertIn('nesse horário', proposal.schedule_warning)
         conflict.delete()
         Shift.objects.filter(pk=self.night.pk).update(resident=self.c)
         with self.assertRaisesMessage(ValidationError, 'titular'):
@@ -116,7 +115,7 @@ class DutyTransferTests(TestCase):
                 'requested_day': (saturday + timedelta(days=1)).isoformat()}
         self.client.force_login(self.a)
         week = self.client.get('/', {'week': saturday.isoformat()})
-        self.assertContains(week, reverse('transfer_propose', args=[own.pk]))
+        self.assertContains(week, reverse('shift_menu', args=[own.pk]))
         self.assertNotContains(week, 'Trocar os estágios do dia')
         response = self.client.get(reverse('bundle_compose'), data)
         self.assertEqual(response.context['own_duties'], [own])
@@ -151,3 +150,11 @@ class DutyTransferTests(TestCase):
         response = self.client.get(reverse('transfer_duties'), {'dia': day})
         self.assertContains(response, 'Aguardando conferência da planilha')
         self.assertNotContains(response, self.url)
+
+    def test_overlap_warns_both_residents_and_still_allows_transfer(self):
+        self.slot(self.b, self.night.starts_at, 'regular', '')
+        proposal = propose_transfer(self.a, self.night.pk, self.a.pk, self.b.pk)
+        for person, box in [(self.a, 'sent'), (self.b, 'received')]:
+            self.client.force_login(person)
+            self.assertContains(self.client.get('/', {'tab': 'requests', 'box': box}), 'Confira os horários.')
+        self.assertEqual(respond_exchange(self.b, proposal.pk, 'accept').status, 'accepted')

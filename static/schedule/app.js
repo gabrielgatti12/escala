@@ -19,7 +19,7 @@
   const selectedShift = select => select?.selectedOptions[0]?.value ? select.selectedOptions[0] : null;
   const shiftGroup = option => option.dataset.group === 'R1' ? 'R1' : ['R2', 'R3'].includes(option.dataset.group) ? 'R2R3' : '';
   function compatibleShifts(first, second) {
-    return first && second && first.dataset.category === second.dataset.category &&
+    return first && second && (first.dataset.category === 'regular') === (second.dataset.category === 'regular') &&
       (first.dataset.category === 'regular' || (shiftGroup(first) && shiftGroup(first) === shiftGroup(second)));
   }
   function updateExchangeState() {

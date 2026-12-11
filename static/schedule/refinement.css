@@ -93,3 +93,11 @@ main{padding:32px;max-width:1600px;margin:0 auto}
 @media (display-mode: standalone) {
   .main-nav > .install-link, .login-note.install-link { display: none; }
 }
+
+.exchange-menu {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  align-items: start;
+}
+.exchange-menu h2 { margin-top: 0; }
+.exchange-menu .text-link { display: block; margin-top: 1rem; }
+.exchange-menu select { width: 100%; }

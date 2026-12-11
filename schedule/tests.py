@@ -19,8 +19,8 @@ class WorkflowTests(TestCase):
         self.b = get_user_model().objects.create_user('bia')
         self.c = get_user_model().objects.create_user('carla')
         self.start = (timezone.now()+timedelta(days=7)).replace(microsecond=0)
-        self.s1 = Shift.objects.create(external_id='1',resident=self.a,starts_at=self.start,ends_at=self.start+timedelta(hours=6),sector='UTI')
-        self.s2 = Shift.objects.create(external_id='2',resident=self.b,starts_at=self.start+timedelta(days=1),ends_at=self.start+timedelta(days=1,hours=6),sector='PS')
+        self.s1 = Shift.objects.create(resident_group="R1", external_id='1',resident=self.a,starts_at=self.start,ends_at=self.start+timedelta(hours=6),sector='UTI')
+        self.s2 = Shift.objects.create(resident_group="R1", external_id='2',resident=self.b,starts_at=self.start+timedelta(days=1),ends_at=self.start+timedelta(days=1,hours=6),sector='PS')
     def propose(self):
         return propose_exchange(self.a,self.s1.pk,self.s2.pk)
     def test_requires_login(self):
@@ -314,7 +314,7 @@ class WorkflowTests(TestCase):
         response=self.client.get('/')
         day=timezone.localtime(self.s1.starts_at).date()
         self.assertEqual(response.context['week_start'],day-timedelta(days=day.weekday()))
-        self.assertContains(response,'Trocar estágios com um colega')
+        self.assertContains(response,'Negociar atividade')
     def test_week_selection_is_preserved_explicitly(self):
         self.client.force_login(self.a)
         response=self.client.get('/',{'week':'2026-09-28'})
@@ -368,7 +368,7 @@ class WorkflowTests(TestCase):
         self.assertEqual(ExchangeTopic.objects.count(),1)
         self.client.force_login(self.b)
         self.assertContains(self.client.get('/mural/'),'UTI')
-        self.assertContains(self.client.get(f'/mural/{topic.pk}/'),'Propor uma troca')
+        self.assertContains(self.client.get(f'/mural/{topic.pk}/'),f'/trocas/negociar/{self.s1.pk}/')
     def test_forum_requires_authentication(self):
         self.assertEqual(self.client.get('/mural/').status_code,302)
     def test_forum_comments_are_visible_and_html_is_escaped(self):

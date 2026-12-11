@@ -31,6 +31,7 @@ class BundleSheetsPilotTests(TestCase):
                               'C8':'7:40-17','F8':'Pessoa Dois'}.items():sheet[address]=value
         sync_workbook(self.book,self.source.spreadsheet_id)
         self.a=resident_for('Pessoa Um');self.b=resident_for('Pessoa Dois')
+        Shift.objects.filter(resident__in=[self.a, self.b]).update(resident_group='R1')
         self.offered=list(Shift.objects.filter(resident=self.a));self.requested=list(Shift.objects.filter(resident=self.b))
         report=review_bundle(self.a,self.b,[s.pk for s in self.offered],[s.pk for s in self.requested],'day')
         self.bundle=propose_bundle(self.a,self.b,[s.pk for s in self.offered],[s.pk for s in self.requested],'day',review_fingerprint=report['fingerprint'],acknowledged=True)

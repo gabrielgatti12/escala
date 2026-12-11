@@ -10,10 +10,9 @@ from django.http import Http404, JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_GET
 
-from .identity import resident_for_account
-from .models import Shift
+from .identity import resident_for_account, exchange_years
 from .presentation import sector_label
-from .services import ON_CALL_CATEGORIES
+from .services import ON_CALL_CATEGORIES, negotiable_shifts
 
 LIMIT = 50
 
@@ -90,9 +89,10 @@ def choices(request):
     if side not in ['offered', 'requested', 'residents']:
         return JsonResponse({'error': 'Selecione o lado da troca.'}, status=400)
     person = resident_for_account(request.user)
-    eligible = Shift.objects.filter(
+    years = exchange_years(person)
+    eligible = negotiable_shifts(person, years).filter(
         active=True, resident__is_active=True, starts_at__gt=timezone.now(), requires_reconciliation=False,
-    ).filter(Q(category='regular') | Q(category__in=ON_CALL_CATEGORIES, resident_group__in=['R1', 'R2', 'R3']))
+    )
     if side == 'residents':
         resident_ids = eligible.exclude(resident=person).order_by().values('resident_id')
         people = get_user_model().objects.filter(is_active=True, pk__in=resident_ids).exclude(pk=person.pk)
@@ -126,10 +126,11 @@ def choices(request):
         anchor = opposite.filter(pk=anchor_id).first()
         if anchor is None:
             raise Http404
-        query = query.filter(category=anchor.category)
         if anchor.category in ON_CALL_CATEGORIES:
             groups = ['R1'] if anchor.resident_group == 'R1' else ['R2', 'R3']
-            query = query.filter(resident_group__in=groups)
+            query = query.filter(category__in=ON_CALL_CATEGORIES, resident_group__in=groups)
+        else:
+            query = query.filter(category='regular')
     selected = query.select_related('resident').filter(pk=selected_id).first() if selected_id else None
     searched = _search(query, request.GET.get('q', '')[:150]).select_related('resident').order_by('starts_at', 'pk')
     rows = list(searched[:LIMIT + 1])

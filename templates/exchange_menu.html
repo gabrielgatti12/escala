@@ -1,0 +1,21 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="page-heading"><div><h1>Negociar atividade</h1>{% if shift %}<p>{{ shift.resident.get_full_name|default:shift.resident.username }} · {{ shift.display_sector }}<br>{{ shift.starts_at|date:'d/m/Y H:i' }} até {{ shift.ends_at|date:'d/m/Y H:i' }}</p>{% endif %}</div>
+{% if shift %}<a class="button secondary" href="{% url 'exchange_menu' %}?dia={{ shift.starts_at|date:'Y-m-d' }}">Escolher outra atividade</a>{% endif %}</div>
+{% if not years %}<p class="notice">Sua turma ainda não foi identificada na escala. Peça ao administrador para conferir seu vínculo e a importação dos plantões.</p>{% endif %}
+{% if shift %}
+<div class="action-grid exchange-menu">
+{% if own %}<section class="action-tile"><h2>Fórum</h2><p>Deixe os colegas saberem que você quer trocar esta atividade.</p><form method="post" action="{% url 'interest' shift.pk %}">{% csrf_token %}<input type="hidden" name="action" value="{% if shift.wants_exchange %}withdraw{% else %}publish{% endif %}"><button class="button secondary">{% if shift.wants_exchange %}Retirar do fórum{% else %}Publicar no fórum{% endif %}</button></form></section>{% endif %}
+<section class="action-tile"><h2>Trocar com residente</h2><p>Escolha a atividade que entra na troca. O colega recebe a proposta em Solicitações.</p>
+<button class="button primary" data-open-exchange {% if own %}data-offered{% else %}data-requested{% endif %}="{{ shift.pk }}">Escolher atividade para trocar</button>
+{% if shift.category == 'regular' %}<a class="text-link" href="{% url 'bundle_compose' %}?{% if own %}offered_day{% else %}recipient={{ shift.resident_id }}&amp;requested_day{% endif %}={{ shift.starts_at|date:'Y-m-d' }}">Trocar dia inteiro ou vários estágios</a>{% endif %}</section>
+{% if shift.category != 'regular' %}<section class="action-tile"><h2>{% if own %}Passar plantão{% else %}Assumir plantão{% endif %}</h2>
+{% include 'components/transfer_form.html' %}</section>{% endif %}
+</div>
+{% include 'components/exchange_dialog.html' %}
+{% else %}
+<section class="panel account-form"><form method="get"><label class="field-label">Data da atividade<input type="date" required name="dia" value="{{ day|date:'Y-m-d' }}"></label><button class="button secondary">Buscar atividades</button></form>
+{% for item in shifts %}<article class="request-row"><div><strong>{{ item.display_sector }} · {{ item.starts_at|date:'H:i' }}–{{ item.ends_at|date:'H:i' }}</strong><p>{{ item.resident.get_full_name|default:item.resident.username }}</p></div><a class="button secondary" href="{% url 'shift_menu' item.pk %}">Selecionar</a></article>
+{% empty %}<p>Nenhuma atividade disponível para negociar nesta data.</p>{% endfor %}</section>
+{% endif %}
+{% endblock %}

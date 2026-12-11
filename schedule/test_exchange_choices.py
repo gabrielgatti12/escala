@@ -23,7 +23,7 @@ class ExchangeChoiceTests(TestCase):
         self.url = reverse('exchange_choices')
 
     def shift(self, key, owner, **changes):
-        fields = dict(external_id=key, resident=owner, starts_at=self.start,
+        fields = dict(resident_group='R1', external_id=key, resident=owner, starts_at=self.start,
                       ends_at=self.start + timedelta(hours=4), sector='HOSPITAL · Refração')
         fields.update(changes)
         return Shift.objects.create(**fields)
@@ -65,12 +65,13 @@ class ExchangeChoiceTests(TestCase):
         self.assertEqual(self.options(side='offered', selected='abc').status_code, 404)
 
     def test_groups_and_category_filter_options(self):
+        self.theirs.resident_group='R3';self.theirs.save()
         self.mine.category='night';self.mine.resident_group='R2';self.mine.save()
-        r1=self.shift('night-r1',self.other,category='night',resident_group='R1')
+        r1=self.shift('night-r1',self.third,category='night',resident_group='R1')
         r3=self.shift('night-r3',self.other,category='night',resident_group='R3')
-        self.shift('cinderela-r3',self.other,category='cinderela',resident_group='R3')
+        cinderela=self.shift('cinderela-r3',self.other,category='cinderela',resident_group='R3')
         payload=self.options(side='requested',anchor=self.mine.pk).json()
-        self.assertEqual([i['id'] for i in payload['options']], [str(r3.pk)])
+        self.assertEqual({i['id'] for i in payload['options']}, {str(r3.pk), str(cinderela.pk)})
         self.mine.resident_group='R1';self.mine.save()
         payload=self.options(side='requested',anchor=self.mine.pk).json()
         self.assertEqual([i['id'] for i in payload['options']], [str(r1.pk)])
@@ -111,8 +112,8 @@ class ExchangeChoiceTests(TestCase):
             response=self.options(side='requested')
         self.assertEqual(len(response.json()['options']),50)
         selects=[q['sql'] for q in captured if 'FROM "schedule_shift"' in q['sql']]
-        self.assertEqual(len(selects),1)
-        self.assertIn('LIMIT 51',selects[0])
+        self.assertLessEqual(len(selects), 2)
+        self.assertIn('LIMIT 51', selects[-1])
 
     def test_labels_are_json_text_and_original_data_does_not_change(self):
         self.theirs.sector='HOSPITAL · <script>alert(1)</script>';self.theirs.save()
@@ -151,7 +152,7 @@ class ExchangeChoiceTests(TestCase):
     def test_resident_choices_limit_and_selected_outside_first_page(self):
         users=get_user_model()
         people=users.objects.bulk_create([users(username=f'many-recipient-{i}',first_name=f'A {i:03d}') for i in range(105)])
-        Shift.objects.bulk_create([Shift(external_id=f'many-recipient-shift-{p.pk}',resident=p,starts_at=self.start,ends_at=self.start+timedelta(hours=4),sector='Rotina') for p in people])
+        Shift.objects.bulk_create([Shift(resident_group='R1', external_id=f'many-recipient-shift-{p.pk}',resident=p,starts_at=self.start,ends_at=self.start+timedelta(hours=4),sector='Rotina') for p in people])
         payload=self.options(side='residents').json()
         self.assertEqual(len(payload['options']),100)
         self.assertTrue(payload['has_more'])

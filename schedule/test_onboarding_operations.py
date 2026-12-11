@@ -133,6 +133,7 @@ class AccessAndSupportTests(TestCase):
     def test_suspended_alias_prevents_another_resident_accepting_its_pending_offer(self):
         from .services import propose_exchange,respond_exchange
         from django.core.exceptions import ValidationError
+        Shift.objects.filter(pk=self.other.pk).update(resident_group="R1")
         decision=propose_exchange(self.resident,self.first.pk,self.other.pk)
         self.account.is_active=False;self.account.save()
         with self.assertRaises(ValidationError):respond_exchange(self.second,decision.pk,'accept')

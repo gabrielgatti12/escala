@@ -3,8 +3,16 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from .models import Shift, Exchange
+from .identity import exchange_peers, require_exchange_peer
 
 ON_CALL_CATEGORIES=frozenset(['cinderela','night','weekend'])
+
+def negotiable_shifts(person, years):
+    peers = exchange_peers(person, years).values('pk')
+    return Shift.objects.filter(Q(resident=person) | Q(resident_id__in=peers)).filter(
+        Q(category='regular') | Q(category__in=ON_CALL_CATEGORIES, resident_group__in=years)
+    )
+
 
 def _require_active_resident_ids(*resident_ids):
     from django.contrib.auth import get_user_model
@@ -49,12 +57,15 @@ def validate_pair(offered, requested, proposer, recipient, now=None):
         raise ValidationError('A titularidade dos plantões mudou. Crie uma nova solicitação.')
     if offered.requires_reconciliation or requested.requires_reconciliation:
         raise ValidationError('Um dos plantões precisa de conciliação. Confira a planilha de origem e resolva a divergência antes de solicitar uma troca.')
-    if offered.category != requested.category:
-        raise ValidationError('A troca deve ser entre plantões do mesmo tipo: cinderela, noturno ou final de semana. Atividades regulares só podem ser trocadas por atividades regulares.')
+    if (offered.category in ON_CALL_CATEGORIES) != (requested.category in ON_CALL_CATEGORIES):
+        raise ValidationError('Escolha dois plantões ou dois estágios.')
     if offered.category in ON_CALL_CATEGORIES and exchange_group(offered)!=exchange_group(requested):
         raise ValidationError('Plantões de R1 só podem ser trocados entre R1. R2 e R3 podem trocar entre si.')
     if min(offered.starts_at, requested.starts_at) <= (now or timezone.now()):
         raise ValidationError('Só é possível trocar plantões futuros.')
+    require_exchange_peer(proposer, recipient, slot_year=offered.resident_group if offered.category in ON_CALL_CATEGORIES else None)
+    if offered.category in ON_CALL_CATEGORIES:
+        return
     conflicts = []
     for resident, incoming in [(proposer, requested), (recipient, offered)]:
         message = _overlap_message(resident, incoming, excluded_ids=(offered.pk, requested.pk))
@@ -79,10 +90,9 @@ def propose_exchange(user, offered_id, requested_id):
     return exchange
 
 def transfer_candidates(shift):
-    from .identity import roster_groups
     groups = ['R1'] if exchange_group(shift) == 'R1' else ['R2', 'R3']
-    return roster_groups(at=shift.starts_at).filter(roster_group__in=groups, is_active=True).exclude(
-        access_account__account__is_active=False).exclude(pk=shift.resident_id)
+    return exchange_peers(shift.resident).filter(roster_group__in=groups)
+
 
 
 def validate_transfer(shift, giver, taker, now=None):
@@ -95,9 +105,7 @@ def validate_transfer(shift, giver, taker, now=None):
         raise ValidationError('O titular do plantão mudou ou é o mesmo residente indicado para assumir.')
     if not transfer_candidates(shift).filter(pk=taker.pk).exists():
         raise ValidationError('Confira o ano de quem vai assumir. R1 pode passar para R1. R2 e R3 podem passar entre si.')
-    conflict = _overlap_message(taker, shift)
-    if conflict:
-        raise ValidationError('O repasse causaria conflito de horários. ' + conflict)
+
 
 
 @transaction.atomic

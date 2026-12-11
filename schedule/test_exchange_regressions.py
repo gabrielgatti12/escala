@@ -89,11 +89,11 @@ class PendingRequestExpirationTests(TestCase):
         self.now = timezone.now().replace(microsecond=0)
         self.starts = self.now + timedelta(days=2)
         self.offered = Shift.objects.create(
-            external_id='expiry-offer', resident=self.a,
+            resident_group='R1', external_id='expiry-offer', resident=self.a,
             starts_at=self.starts, ends_at=self.starts + timedelta(hours=4), sector='A',
         )
         self.requested = Shift.objects.create(
-            external_id='expiry-request', resident=self.b,
+            resident_group='R1', external_id='expiry-request', resident=self.b,
             starts_at=self.starts + timedelta(days=1),
             ends_at=self.starts + timedelta(days=1, hours=4), sector='B',
         )

@@ -94,6 +94,7 @@ class WeeklyWritePilotTests(TestCase):
         s['C4']='8-12';s['J4']='8-12';s['F4']='Pessoa Um';s['M4']='Pessoa Dois'
         sync_workbook(self.book,self.source.spreadsheet_id)
         self.a=resident_for('Pessoa Um');self.b=resident_for('Pessoa Dois')
+        Shift.objects.filter(resident__in=[self.a, self.b]).update(resident_group='R1')
         self.offered=Shift.objects.get(resident=self.a);self.requested=Shift.objects.get(resident=self.b)
         self.exchange=propose_exchange(self.a,self.offered.pk,self.requested.pk)
         respond_exchange(self.b,self.exchange.pk,'accept')

@@ -7,16 +7,18 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods
 
-from .identity import resident_for_account
+from .identity import resident_for_account, exchange_years
 from .models import Shift
-from .services import ON_CALL_CATEGORIES, propose_transfer, transfer_candidates
+from .services import ON_CALL_CATEGORIES, propose_transfer, transfer_candidates, negotiable_shifts
 
 
 @login_required
 @require_GET
 def duties(request):
     now = timezone.now()
-    active = Shift.objects.filter(category__in=ON_CALL_CATEGORIES, active=True)
+    person = resident_for_account(request.user)
+    years = exchange_years(person)
+    active = negotiable_shifts(person, years).filter(category__in=ON_CALL_CATEGORIES, active=True)
     try:
         day = date.fromisoformat(request.GET.get('dia', ''))
     except ValueError:
@@ -34,13 +36,15 @@ def propose(request, pk):
     shift = get_object_or_404(Shift.objects.select_related('resident'), pk=pk, category__in=ON_CALL_CATEGORIES)
     if request.method == 'POST':
         try:
-            propose_transfer(person, shift.pk, int(request.POST.get('giver', '')), int(request.POST.get('taker', '')))
+            proposal = propose_transfer(person, shift.pk, int(request.POST.get('giver', '')), int(request.POST.get('taker', '')))
         except ValueError:
             messages.error(request, 'Selecione o residente que vai assumir.')
         except ValidationError as error:
             messages.error(request, ' '.join(error.messages))
         else:
             messages.success(request, 'Pedido de repasse enviado. A outra pessoa precisa confirmar.')
+            if warning := proposal.schedule_warning:
+                messages.warning(request, warning)
             return redirect('/?tab=requests&box=sent')
     available = shift.active and not shift.requires_reconciliation and shift.starts_at > timezone.now()
     candidates = []

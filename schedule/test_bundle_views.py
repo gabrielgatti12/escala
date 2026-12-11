@@ -17,7 +17,7 @@ class PrivateBundleViewTests(TestCase):
         day=timezone.localdate()+timedelta(days=8)
         self.day=day-timedelta(days=day.weekday())+timedelta(days=2)
         def make(key,person,start,end,sector):
-            return Shift.objects.create(external_id=key,resident=person,
+            return Shift.objects.create(resident_group="R1", external_id=key,resident=person,
                 starts_at=timezone.make_aware(datetime.combine(self.day,time(*start))),
                 ends_at=timezone.make_aware(datetime.combine(self.day,time(*end))),sector=sector)
         self.pr=make('view-pr',self.a,(7,45),(12,0),'INSTITUTO · (PR) Projeto Retina')
@@ -139,7 +139,7 @@ class PrivateBundleViewTests(TestCase):
     def test_individual_exchange_acceptance_cancels_overlapping_bundle(self):
         from .services import propose_exchange,respond_exchange
         self.propose();proposal=BundleExchange.objects.get()
-        shift=Shift.objects.create(external_id='view-third-requested',resident=self.other,
+        shift=Shift.objects.create(resident_group='R1', external_id='view-third-requested',resident=self.other,
             starts_at=self.pr.starts_at+timedelta(days=1),ends_at=self.pr.ends_at+timedelta(days=1),sector='Outro dia')
         single=propose_exchange(self.a,self.pr.pk,shift.pk)
         respond_exchange(self.other,single.pk,'accept')

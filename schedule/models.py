@@ -60,6 +60,18 @@ class Exchange(models.Model):
         return self.requested_id is None
 
     @property
+    def schedule_warning(self):
+        from .services import ON_CALL_CATEGORIES, _overlap_message
+        if self.status != 'pending' or self.offered.category not in ON_CALL_CATEGORIES:
+            return ''
+        incoming = [(self.taker, self.offered)] if self.is_transfer else [
+            (self.proposer, self.requested), (self.recipient, self.offered)]
+        return ' '.join(filter(None, (
+            _overlap_message(person, shift, excluded_ids=(self.offered_id, self.requested_id))
+            for person, shift in incoming
+        )))
+
+    @property
     def giver(self):
         return self.recipient if self.initiated_by_receiver else self.proposer
 

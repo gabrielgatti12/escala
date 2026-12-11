@@ -33,6 +33,7 @@ class BundleSourceIntegrationTests(TestCase):
         sync_workbook(self.book,self.source)
         SheetSource.objects.create(spreadsheet_id=self.source,format='weekly')
         self.a=resident_for('Pessoa A');self.b=resident_for('Pessoa B')
+        Shift.objects.filter(resident__in=[self.a, self.b]).update(resident_group='R1')
         self.offered=list(Shift.objects.filter(resident=self.a).order_by('starts_at'))
         self.requested=list(Shift.objects.filter(resident=self.b))
 

@@ -7,8 +7,8 @@ from django.views.decorators.http import require_POST
 from django.views.decorators.debug import sensitive_post_parameters
 from django.utils import timezone
 from .models import Shift,Exchange,RotationActivity,SyncState,SharedActivity,Allocation,IncompleteActivity
-from .services import propose_exchange, respond_exchange
-from .identity import resident_for_account,operational_residents
+from .services import propose_exchange, respond_exchange, negotiable_shifts
+from .identity import resident_for_account,operational_residents, exchange_years, exchange_peers
 @login_required
 def dashboard(request,account_form=None):
     from datetime import date,datetime,time,timedelta
@@ -64,14 +64,19 @@ def dashboard(request,account_form=None):
             weekly_shared=weekly_shared.none()
             incomplete=incomplete.none()
         grouped={};pending={};missing={}
-        for item in weekly: grouped.setdefault(timezone.localtime(item.starts_at).date(),[]).append(item)
+        years = exchange_years(person)
+        peer_ids = set(exchange_peers(person, years).values_list('pk', flat=True)) if scope == 'all' else set()
+        for item in weekly:
+            item.can_negotiate = (item.resident_id == person.pk or item.resident_id in peer_ids) and (
+                item.category == 'regular' or item.resident_group in years)
+            grouped.setdefault(timezone.localdate(item.starts_at), []).append(item)
         for item in weekly_shared: pending.setdefault(timezone.localtime(item.starts_at).date(),[]).append(item)
         for item in incomplete: missing.setdefault(item.date,[]).append(item)
         days=[]
         for offset in range(7):
             day=week_start+timedelta(days=offset)
             shifts=grouped.get(day,[]);unassigned=pending.get(day,[]);no_time=missing.get(day,[])
-            days.append({'date':day,'shifts':shifts,'shared':unassigned,'incomplete':no_time,'today':day==today,'weekend':offset>4,'has_regular':any(s.category=='regular' and s.starts_at>now and not s.requires_reconciliation for s in shifts),'count':len(shifts)+len(unassigned)+len(no_time)})
+            days.append({'date':day,'shifts':shifts,'shared':unassigned,'incomplete':no_time,'today':day==today,'weekend':offset>4,'count':len(shifts)+len(unassigned)+len(no_time)})
     residents=operational_residents().filter(is_active=True).order_by('first_name','username') if tab=='week' or request.user.is_superuser else []
     exchanges=Exchange.objects.filter(Q(proposer=person)|Q(recipient=person)).select_related('offered','requested','proposer','recipient')
     allocations=Allocation.objects.filter(Q(proposer=person)|Q(recipient=person)).select_related('mine','theirs','proposer','recipient','mine_follow_up','theirs_follow_up').order_by('-created_at')
@@ -144,8 +149,10 @@ def dashboard(request,account_form=None):
 @require_POST
 def propose(request):
     try:
-        propose_exchange(resident_for_account(request.user),int(request.POST.get('offered','')),int(request.POST.get('requested','')))
+        proposal = propose_exchange(resident_for_account(request.user),int(request.POST.get('offered','')),int(request.POST.get('requested','')))
         messages.success(request,'Solicitação enviada. Falta a confirmação do outro residente.')
+        if warning := proposal.schedule_warning:
+            messages.warning(request, warning)
     except (ValidationError,ValueError) as error:
         messages.error(request,'; '.join(error.messages) if isinstance(error,ValidationError) else 'Escolha dois plantões válidos.')
     return redirect('/?tab=requests&box=sent')
@@ -167,9 +174,10 @@ def toggle_interest(request, pk):
     get_object_or_404(Shift,pk=pk,resident=person,active=True,starts_at__gt=timezone.now())
     from .services import set_exchange_interest
     try:
-        topic=set_exchange_interest(person,pk)
+        desired = {'publish': True, 'withdraw': False}.get(request.POST.get('action'))
+        topic=set_exchange_interest(person,pk,desired)
         if topic:
-            messages.success(request,'Publicado no mural! Todos os residentes podem ver e propor uma troca.')
+            messages.success(request,'Atividade publicada no fórum. Os colegas da sua turma de troca podem enviar propostas.')
             return redirect('forum_topic',pk=topic.pk)
         messages.success(request,'Interesse retirado do mural.')
     except ValidationError as error:
@@ -338,7 +346,8 @@ def forum_topic(request,pk):
     topic=get_object_or_404(ExchangeTopic.objects.select_related('poster','shift__resident'),pk=pk)
     person=resident_for_account(request.user)
     context=forum_exchange_context(person)
-    context.update({'topic':topic,'topic_open':topic.is_open,'comments':Paginator(topic.comments.select_related('author'),30).get_page(request.GET.get('page'))})
+    context.update({'topic':topic,'topic_open':topic.is_open,
+                    'can_negotiate':topic.is_open and negotiable_shifts(person, exchange_years(person)).filter(pk=topic.shift_id).exists(),'comments':Paginator(topic.comments.select_related('author'),30).get_page(request.GET.get('page'))})
     return render(request,'forum_topic.html',context)
 
 @login_required

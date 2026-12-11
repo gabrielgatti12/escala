@@ -118,7 +118,7 @@ def _eligible(exchange,account):
             raise EditorError('Só é possível gravar repasses de plantões da escala mensal.')
     elif not _is_bundle(exchange):
         first,second=entries[0][0],entries[1][0]
-        if first.category!=second.category:raise EditorError('Os plantões precisam ser do mesmo tipo.')
+        if (first.category=='regular') != (second.category=='regular'):raise EditorError('Escolha dois plantões ou dois estágios.')
         if first.category!='regular' and not (first.resident_group==second.resident_group=='R1' or {first.resident_group,second.resident_group}<={'R2','R3'}):
             raise EditorError('Grupos incompatíveis: R1 troca com R1; R2 e R3 trocam entre si.')
     for shift,old_owner,new_owner,side in entries:

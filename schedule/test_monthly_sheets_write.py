@@ -73,8 +73,10 @@ class MonthlyWriteTests(TestCase):
         for offset,label in enumerate(['SEGUNDA','TERÇA','QUARTA','QUINTA','SEXTA','SÁBADO','DOMINGO']):
             tab.cell(2,2+offset*3,label);tab.cell(3,2+offset*3,day+timedelta(days=offset))
         tab['A4']='R1';tab['B4']='18-24';tab['C4']=name
-    def accept(self,hours='18-24'):
+    def accept(self,hours='18-24',second_hours=None):
         for tab in self.book:tab['B4']=hours
+        if second_hours:
+            self.book['FEVEREIRO2035']['B4'] = second_hours
         sync_plantoes(self.book,self.source.spreadsheet_id)
         self.google=MonthlyGoogle(self.book)
         self.writer.stop();self.reader.stop()
@@ -221,3 +223,13 @@ class MonthlyWriteTests(TestCase):
         self.assertEqual(reconcile_confirmed_writes(self.admin).reverted, 1)
         duty.refresh_from_db()
         self.assertEqual(duty.resident, self.a)
+
+    def test_cinderela_for_24h_changes_only_the_two_names(self):
+        self.accept('18-24', second_hours='8-8')
+        preview = preview_exchange(self.admin, self.exchange.pk)
+        self.assertEqual({(c['tab'], c['address']) for c in preview.plan['cells']},
+                         {('JANEIRO2035', 'C4'), ('FEVEREIRO2035', 'C4')})
+        self.assertEqual(apply_preview(self.admin, preview.pk).state, 'done')
+        for tab, name, hours in [('JANEIRO2035', 'Pessoa Dois', '18-24'), ('FEVEREIRO2035', 'Pessoa Um', '8-8')]:
+            self.assertEqual(self.google.cell(tab, 3, 2)['effectiveValue'], {'stringValue': name})
+            self.assertEqual(self.google.cell(tab, 3, 1)['effectiveValue'], {'stringValue': hours})

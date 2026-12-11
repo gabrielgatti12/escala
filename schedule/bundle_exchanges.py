@@ -17,6 +17,7 @@ from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 
 from .models import BundleExchange, BundleExchangeItem, Exchange, ExchangeTopic, IncompleteActivity, SharedActivity, Shift
+from .identity import require_exchange_peer
 from .presentation import sector_label
 from .services import _require_active_resident_ids
 
@@ -186,6 +187,7 @@ def _review(proposer,recipient,offered_ids,requested_ids,mode,lock=False,now=Non
             if SharedActivity.objects.filter(active=True,allocated_to__isnull=True,residents=person,starts_at__lt=end,ends_at__gt=start).exists() or IncompleteActivity.objects.filter(residents=person,date=day).exists():
                 raise ValidationError('Este dia tem atividades a combinar ou sem horário. Defina-as antes de trocar o dia inteiro, ou escolha atividades específicas.')
         sides.append(activities)
+    require_exchange_peer(proposer, recipient)
     offered,requested=sides
     first=_person_context(proposer,offered,requested,all_ids,lock=lock)
     second=_person_context(recipient,requested,offered,all_ids,lock=lock)

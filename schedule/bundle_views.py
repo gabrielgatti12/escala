@@ -13,7 +13,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
 from .bundle_exchanges import review_bundle, review_pending_bundle, propose_bundle, respond_bundle
-from .identity import resident_for_account
+from .identity import resident_for_account, exchange_peers, exchange_years
 from .models import BundleExchange, Shift
 from .services import ON_CALL_CATEGORIES
 
@@ -22,7 +22,7 @@ SALT='schedule.bundle-reviewed-proposal'
 
 def recipients(person):
     future=Shift.objects.filter(resident_id=OuterRef('pk'),active=True,starts_at__gt=timezone.now())
-    return get_user_model().objects.filter(is_active=True).exclude(pk=person.pk).annotate(has_shifts=Exists(future)).filter(has_shifts=True).order_by('first_name','username')
+    return exchange_peers(person).annotate(has_shifts=Exists(future)).filter(has_shifts=True).order_by('first_name','username')
 
 
 class PickForm(forms.Form):
@@ -68,6 +68,7 @@ def _pick_page(request,form,offered=None,requested=None):
         sides = Q(resident=person, starts_at__date=data['offered_day']) | Q(
             resident=data['recipient'], starts_at__date=data['requested_day'])
         duties = Shift.objects.filter(sides, active=True, category__in=ON_CALL_CATEGORIES,
+                                      resident_group__in=exchange_years(person),
                                       starts_at__gt=now).select_related('resident').order_by('starts_at', 'pk')
         for duty in duties:
             (own_duties if duty.resident_id == person.pk else other_duties).append(duty)

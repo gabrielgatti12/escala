@@ -22,7 +22,7 @@ class BundleExchangeTests(TestCase):
         self.pre=self.shift('pre',self.b,7,40,17,0,'INSTITUTO · Pré-Operatório')
 
     def shift(self,key,person,hour,minute,end_hour,end_minute,sector,**extra):
-        return Shift.objects.create(external_id=f'bundle-{key}',resident=person,
+        return Shift.objects.create(resident_group="R1", external_id=f'bundle-{key}',resident=person,
             starts_at=self.day.replace(hour=hour,minute=minute),
             ends_at=self.day.replace(hour=end_hour,minute=end_minute),sector=sector,source='bundle-test-source',
             source_cell=key,**extra)
@@ -209,7 +209,7 @@ class BundleExchangeTests(TestCase):
 
     def test_overnight_exchange_splits_daily_minutes_without_changing_selected_total(self):
         Shift.objects.filter(pk__in=[self.pr.pk,self.cc.pk]).delete()
-        overnight=Shift.objects.create(external_id='bundle-overnight-regular',resident=self.a,
+        overnight=Shift.objects.create(resident_group='R1', external_id='bundle-overnight-regular',resident=self.a,
             starts_at=self.day.replace(hour=23),ends_at=(self.day+timedelta(days=1)).replace(hour=1),
             sector='Estágio que atravessa meia-noite')
         report=review_bundle(self.a,self.b,[overnight.pk],[self.pre.pk],'selected')

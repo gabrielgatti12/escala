@@ -50,7 +50,7 @@ class CinderelaExchangeTests(TestCase):
             with self.subTest(categories=(category_a, category_b)):
                 Shift.objects.filter(pk=self.offered.pk).update(category=category_a)
                 Shift.objects.filter(pk=self.requested.pk).update(category=category_b)
-                with self.assertRaisesMessage(ValidationError, 'plantões do mesmo tipo'):
+                with self.assertRaisesMessage(ValidationError, 'dois plantões ou dois estágios'):
                     self.proposal()
                 self.assertFalse(Exchange.objects.exists())
                 self.assert_original_owners()
@@ -93,12 +93,10 @@ class CinderelaExchangeTests(TestCase):
             respond_exchange(self.b, proposal.pk, 'accept')
         self.assert_original_owners()
 
-    def test_regular_activities_do_not_need_cinderela_year(self):
+    def test_regular_activities_require_identified_years(self):
         Shift.objects.filter(pk__in=[self.offered.pk,self.requested.pk]).update(category='regular',resident_group='')
-        proposal = self.proposal()
-        respond_exchange(self.b, proposal.pk, 'accept')
-        self.requested.refresh_from_db()
-        self.assertEqual(self.requested.resident_id, self.a.pk)
+        with self.assertRaisesMessage(ValidationError, 'turma'):
+            self.proposal()
 
     def test_reconciliation_blocks_either_side_before_proposing(self):
         for shift in [self.offered, self.requested]:
@@ -122,18 +120,17 @@ class CinderelaExchangeTests(TestCase):
     def test_changed_category_is_revalidated_at_acceptance(self):
         proposal = self.proposal()
         Shift.objects.filter(pk=self.requested.pk).update(category='regular')
-        with self.assertRaisesMessage(ValidationError, 'plantões do mesmo tipo'):
+        with self.assertRaisesMessage(ValidationError, 'dois plantões ou dois estágios'):
             respond_exchange(self.b, proposal.pk, 'accept')
         self.assert_original_owners()
 
-    def test_regular_duty_overlapping_incoming_cinderela_blocks_proposal(self):
+    def test_regular_duty_overlapping_incoming_cinderela_warns(self):
         Shift.objects.create(
             external_id='regular-overlap', resident=self.a, category='regular',
             starts_at=self.requested.starts_at - timedelta(hours=1),
             ends_at=self.requested.starts_at + timedelta(hours=1), sector='Ambulatório',
         )
-        with self.assertRaisesMessage(ValidationError, 'conflito de horários'):
-            self.proposal()
+        self.assertIn('Ambulatório', self.proposal().schedule_warning)
         self.assert_original_owners()
 
     def test_regular_duty_ending_at_18_does_not_overlap_cinderela(self):
@@ -147,13 +144,12 @@ class CinderelaExchangeTests(TestCase):
         self.requested.refresh_from_db()
         self.assertEqual(self.requested.resident_id, self.a.pk)
 
-    def test_new_conflict_is_checked_again_when_accepting_cinderela(self):
+    def test_new_conflict_is_shown_and_cinderela_can_be_accepted(self):
         proposal = self.proposal()
         Shift.objects.create(
             external_id='regular-new-conflict', resident=self.b, category='regular',
             starts_at=self.offered.starts_at + timedelta(hours=1),
             ends_at=self.offered.ends_at, sector='Emergência',
         )
-        with self.assertRaisesMessage(ValidationError, 'conflito de horários'):
-            respond_exchange(self.b, proposal.pk, 'accept')
-        self.assert_original_owners()
+        self.assertIn('Emergência', proposal.schedule_warning)
+        self.assertEqual(respond_exchange(self.b, proposal.pk, 'accept').status, 'accepted')
